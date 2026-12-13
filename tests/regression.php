@@ -186,13 +186,18 @@ rcs_case( 'cached responses still apply each requested transformation', function
 	$b = rcs_render( array( 'cache' => 'true', 'selector' => 'div' ) );
 	rcs_assert( str_contains( $a, 'First' ) && str_contains( $b, 'Second' ) && 1 === count( $GLOBALS['rcs_requests'] ), 'cache bypassed transformations or reused transformed data' );
 } );
-rcs_case( 'cache separates WordPress users', function () {
-	wp_set_current_user( 0 );
-	rcs_render( array( 'cache' => 'true' ) );
+rcs_case( 'responses fetched for signed-in users never reach the visitor cache', function () {
 	wp_set_current_user( 1 );
 	rcs_render( array( 'cache' => 'true' ) );
 	wp_set_current_user( 0 );
-	rcs_assert( 2 === count( $GLOBALS['rcs_requests'] ), 'users shared a cache key' );
+	$GLOBALS['rcs_response'] = '<p>Public</p>';
+	$visitor = rcs_render( array( 'cache' => 'true' ) );
+	Remote_Content_Shortcode_Budget::reset();
+	$GLOBALS['rcs_response'] = '<p>Later</p>';
+	wp_set_current_user( 1 );
+	$signed_in = rcs_render( array( 'cache' => 'true' ) );
+	wp_set_current_user( 0 );
+	rcs_assert( '<p>Public</p>' === $visitor && $visitor === $signed_in && 2 === count( $GLOBALS['rcs_requests'] ), 'a signed-in response was stored, or the public copy was ignored' );
 } );
 rcs_case( 'cache hits rerun the return filter', function () {
 	$count = 0;
@@ -348,6 +353,232 @@ rcs_case( 'SyntaxHighlighter integration does not execute unrelated shortcodes',
 		remove_shortcode( 'rcs_unrelated' );
 		RemoteContentShortcode::get_instance()->add_shortcode();
 	}
+} );
+
+/** A response with its own content type, for the encoding cases. */
+function rcs_typed_response( $type, $body ) {
+	return static fn() => array( 'headers' => $type ? array( 'content-type' => $type ) : array(), 'body' => $body, 'response' => array( 'code' => 200 ) );
+}
+rcs_case( 'imported text and fallbacks never run as local shortcodes', function () {
+	$ran = 0;
+	$block = static fn( $atts ) => '<!-- wp:remote-content-shortcode/remote-content ' . wp_json_encode( $atts + array( 'cache' => false ) ) . ' /-->';
+	$GLOBALS['rcs_response'] = '<p>Type [rcs_unrelated] or &#91;rcs_unrelated&#93; here</p>';
+	add_shortcode( 'rcs_unrelated', static function () use ( &$ran ) { ++$ran; return 'executed'; } );
+	try {
+		$out = apply_filters( 'the_content', $block( array( 'url' => 'https://example.com/content' ) ) );
+		rcs_assert( 1 === count( $GLOBALS['rcs_requests'] ) && 2 === substr_count( html_entity_decode( $out ), '[rcs_unrelated]' ), 'the block lost imported brackets' );
+		apply_filters( 'the_content', $block( array( 'url' => 'file:///none', 'fallback' => '[rcs_unrelated]' ) ) );
+		// A post shown inside another page passes through do_shortcode() twice.
+		do_shortcode( do_shortcode( '[remote_content url="https://example.com/content" cache="false"]' ) );
+		rcs_assert( 0 === $ran, 'remote text ran a local shortcode' );
+	} finally { remove_shortcode( 'rcs_unrelated' ); }
+} );
+rcs_case( 'child selectors and shortcodes on several lines survive WordPress formatting', function () {
+	$GLOBALS['rcs_response'] = '<main><p>Kept</p></main><p>Other</p>';
+	$code = "[remote_content\n  url=\"https://example.com/content\"\n  selector=\"main > p\"\n  remove='div > p'\n  cache=\"false\"]";
+	foreach ( array(
+		'Classic editor' => $code,
+		'Classic editor with Windows line ends' => str_replace( "\n", "\r\n", $code ),
+		'Classic editor as an author' => str_replace( '>', '&gt;', $code ),
+		'Shortcode block' => "<!-- wp:shortcode -->\n$code\n<!-- /wp:shortcode -->",
+		'Remote content block as an author' => '<!-- wp:remote-content-shortcode/remote-content {"url":"https://example.com/content","selector":"main &gt; p","cache":false} /-->',
+	) as $place => $content ) {
+		$out = apply_filters( 'the_content', $content );
+		rcs_assert( str_contains( $out, '<p>Kept</p>' ) && ! str_contains( $out, 'Other' ), "the import was lost in: $place" );
+	}
+	rcs_assert( str_contains( apply_filters( 'widget_text_content', $code ), '<p>Kept</p>' ), 'the import was lost in a Text widget' );
+	foreach ( array( '[remote_contents a="x > y"] text', '<a href="/news">[remote_content url="https://example.com/content"]</a>', '[remote_content fallback=\'<a href="https://example.com/">Read it there</a>\']' ) as $other ) {
+		rcs_assert( $other === RemoteContentShortcode::get_instance()->protect_shortcodes( $other ), "unrelated content changed: $other" );
+	}
+	rcs_assert( null === RemoteContentShortcode::get_instance()->protect_shortcodes( null ), 'a malformed content filter was not passed on' );
+} );
+rcs_case( 'a shortcode pasted as text works although WordPress turned its address into a link', function () {
+	$GLOBALS['rcs_response'] = '<main><p>Kept</p></main><p>Other</p>';
+	$link = static fn( $href, $text ) => '<a href="' . $href . '">' . $text . '</a>';
+	$url = 'https://example.com/content?a=1&amp;b=2';
+	foreach ( array(
+		'more attributes follow' => '[remote_content url="' . $link( $url, $url ) . '" selector="main" cache="false"]',
+		'the address is last' => '<p>[remote_content cache="false" selector="main" url="' . $link( 'https://example.com/content?a=1&amp;b=2%22%5D', $url . '"]' ) . '</p>',
+		'encoded values' => '[remote_content decode_atts="true" url="&quot;' . $link( $url, $url ) . '&quot;" selector="&quot;main&quot;" cache="&quot;false&quot;"]',
+		'several lines' => "<!-- wp:shortcode -->\n[remote_content\nurl=\"" . $link( $url, $url ) . "\"\nselector=\"main\"\ncache=\"false\"\n]\n<!-- /wp:shortcode -->",
+	) as $case => $content ) {
+		$out = apply_filters( 'the_content', $content );
+		rcs_assert( str_contains( $out, '<p>Kept</p>' ) && ! str_contains( $out, 'Other' ) && 'https://example.com/content?a=1&b=2' === end( $GLOBALS['rcs_requests'] )['url'], "the pasted import was lost when $case" );
+	}
+} );
+rcs_case( 'text in other encodings reaches every mode as UTF-8', function () {
+	$text = 'Café “x” – 20 €';
+	$latin = "Caf\xE9 \x93x\x94 \x96 20 \x80";
+	$page = static fn( $content, $meta = '' ) => '<html><head>' . $meta . '<title>T</title></head><body><main><p>' . $content . '</p><nav>N</nav></main></body></html>';
+	foreach ( array(
+		'header' => array( 'text/html; charset=windows-1252', $page( $latin ), $text ),
+		'Latin 1 label' => array( 'text/html; charset="ISO-8859-1"', $page( $latin ), $text ),
+		'meta element' => array( 'text/html', $page( $latin, '<meta charset=windows-1252>' ), $text ),
+		'no label' => array( '', $page( $latin ), $text ),
+		'unknown label' => array( 'text/html; charset=HTML-ENTITIES', $page( $latin ), $text ),
+		'undefined byte' => array( 'text/html; charset=windows-1252', $page( $latin . "\x81" ), $text . "\u{FFFD}" ),
+		'UTF-8 with an old meta element' => array( 'text/html; charset=iso-8859-1', $page( $text, '<meta http-equiv="Content-Type" content="text/html; charset=iso-8859-1">' ), $text ),
+		'UTF-8 byte order mark' => array( 'text/html', "\xEF\xBB\xBF" . $page( $text ), $text ),
+		'UTF-16 little endian' => array( 'text/html', "\xFF\xFE" . iconv( 'UTF-8', 'UTF-16LE', $page( $text ) ), $text ),
+		'UTF-16 big endian' => array( 'text/html', "\xFE\xFF" . iconv( 'UTF-8', 'UTF-16BE', $page( $text ) ), $text ),
+		'UTF-16LE without BOM' => array( 'text/html; charset=utf-16le', iconv( 'UTF-8', 'UTF-16LE', $page( 'Town' ) ), 'Town' ),
+		'UTF-16BE without BOM' => array( 'text/html; charset=utf-16be', iconv( 'UTF-8', 'UTF-16BE', $page( 'Town' ) ), 'Town' ),
+		'Cyrillic' => array( 'text/html; charset=windows-1251', $page( iconv( 'UTF-8', 'CP1251', 'Привет' ) ), 'Привет' ),
+		'Cyrillic after charset comment' => array( 'text/html', '<!-- charset=utf-8 -->' . $page( iconv( 'UTF-8', 'CP1251', 'Привет' ), '<meta charset="windows-1251">' ), 'Привет' ),
+		'Polish' => array( 'application/xhtml+xml', $page( iconv( 'UTF-8', 'ISO-8859-2', 'Łódź' ), '<?xml version="1.0" encoding="iso-8859-2"?>' ), 'Łódź' ),
+		'Central European with an invalid byte' => array( 'text/html; charset=windows-1250', $page( iconv( 'UTF-8', 'CP1250', 'Łódź' ) . "\x81" ), 'Łódź' ),
+		'non-string content type header' => array( array( 'text/html; charset=windows-1252' ), $page( $latin ), $text ),
+		'Japanese' => array( 'text/html; charset=Shift_JIS', $page( iconv( 'UTF-8', 'CP932', '日本語' ) ), '日本語' ),
+		'Japanese with a broken character' => array( 'text/html; charset=Shift_JIS', $page( iconv( 'UTF-8', 'CP932', '日本語' ) . "\xFF" ), '日本語' ),
+		'cut UTF-8' => array( 'text/html; charset=utf-8', $page( $text . "\xC3" ), $text . "\u{FFFD}" ),
+		'cut UTF-8 without a label' => array( '', $page( $text . "\xC3" ), $text . "\u{FFFD}" ),
+	) as $source => list( $type, $body, $expected ) ) {
+		$GLOBALS['rcs_response'] = rcs_typed_response( $type, $body );
+		foreach ( array( 'unchanged' => array(), 'selected' => array( 'selector' => 'p' ), 'reduced' => array( 'remove' => 'nav' ), 'rewritten' => array( 'rewrite_urls' => 'true' ), 'plain' => array( 'strip_tags' => 'true' ) ) as $mode => $atts ) {
+			Remote_Content_Shortcode_Budget::reset();
+			$out = rcs_render( $atts );
+			rcs_assert( str_contains( $out, $expected ), "$source, $mode: " . substr( wp_json_encode( $out, JSON_INVALID_UTF8_SUBSTITUTE | JSON_UNESCAPED_UNICODE ), 0, 200 ) );
+		}
+	}
+} );
+rcs_case( 'only text is converted, it stays within the size limit, and it can be cached', function () {
+	$fetch = static function ( $type, $body ) {
+		$GLOBALS['rcs_response'] = rcs_typed_response( $type, $body );
+		return RemoteContentShortcode::get_instance()->fetch_source( array( 'url' => 'https://example.com/content' ) );
+	};
+	rcs_assert( '{"city":"Orléans"}' === $fetch( 'application/json; charset=iso-8859-1', "{\"city\":\"Orl\xE9ans\"}" )['body'], 'JSON stayed unreadable' );
+	rcs_assert( "\x89PNG\xFF" === $fetch( 'image/png', "\x89PNG\xFF" )['body'], 'an image was changed' );
+	rcs_assert( "PK\x03\x04\x80" === $fetch( 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', "PK\x03\x04\x80" )['body'], 'a long binary media type was altered' );
+	$large = $fetch( 'text/html; charset=windows-1252', str_repeat( "\x80", 400000 ) );
+	rcs_assert( is_wp_error( $large ) && 'response_too_large' === $large->get_error_code(), 'converted text passed the size limit' );
+	$GLOBALS['rcs_requests'] = array();
+	$GLOBALS['rcs_response'] = rcs_typed_response( 'text/html; charset=windows-1252', "<p>Caf\xE9</p>" );
+	rcs_assert( '<p>Café</p>' === rcs_render( array( 'cache' => 'true' ) ) && '<p>Café</p>' === rcs_render( array( 'cache' => 'true' ) ) && 1 === count( $GLOBALS['rcs_requests'] ), 'the converted response was not cached' );
+} );
+rcs_case( 'code, comments and the document head are not shown as text', function () {
+	$GLOBALS['rcs_response'] = "<html><HEAD><title>Title</title><style>a>b{color:red}</style></HEAD><body><!-- old <b>promo</b>\n--><script type=\"application/ld+json\">{\"a\":\"</p>\"}</script><p>Text</p><template><p>Later</p></template><noscript>Kept</noscript><!--[if lt IE 9]><p>Upgrade</p><![endif]--><!----><script>track('a>b')</script ></body></html>";
+	rcs_assert( '<p>Text</p>Kept' === trim( rcs_render() ), 'hidden source text is visible: ' . rcs_render() );
+	rcs_assert( "Text\nKept" === trim( rcs_render( array( 'strip_tags' => 'true' ) ) ), 'plain text includes hidden source text' );
+	$GLOBALS['rcs_response'] = '<head><title>Title</title><body><p>Text</p><header>Top</header>';
+	rcs_assert( str_contains( rcs_render(), '<p>Text</p><header>Top</header>' ), 'a head without an end tag removed the page' );
+	$GLOBALS['rcs_response'] = '<p>Text</p><script>var unfinished = "<p>No</p>"';
+	rcs_assert( '<p>Text</p>' === rcs_render(), 'an unfinished script was shown' );
+	$GLOBALS['rcs_response'] = '<p>Keep</p><template><template>A</template><p>Hidden</p></template><p>After</p><template><p>Unclosed</p>';
+	rcs_assert( '<p>Keep</p><p>After</p>' === rcs_render(), 'nested or unclosed template content leaked: ' . rcs_render() );
+} );
+rcs_case( 'Interactivity directives and reassembled block comments are stripped', function () {
+	$GLOBALS['rcs_response'] = '<div data-wp-interactive="core/image" data-wp-context=\'{"x":1}\' data-wp-style--position="fixed" data-wp-class--overlay="state.on" data-keep="ok"><img data-wp-bind--src="state.img" alt="a"><p>Safe</p></div>'
+		. '<!<script></script>-- wp:latest-posts /-->'
+		. '<!<!--x-->-- wp:rss {"feedURL":"https://evil.example/x"} /-->'
+		. "<!\0-- wp:paragraph --><p>Ok</p>";
+	$out = rcs_render();
+	rcs_assert( ! str_contains( $out, 'data-wp-' ) && str_contains( $out, 'data-keep="ok"' ), 'Interactivity attributes survived or safe data-* was lost: ' . $out );
+	rcs_assert( ! str_contains( $out, '<!--' ) && str_contains( $out, '<p>Safe</p>' ) && str_contains( $out, '<p>Ok</p>' ), 'reassembled HTML comment survived: ' . $out );
+	// In a block template or template part, do_shortcode() runs before do_blocks().
+	$ran_block = 0;
+	register_block_type( 'rcs-test/remote-block', array( 'api_version' => 3, 'render_callback' => static function () use ( &$ran_block ) { ++$ran_block; return 'EXECUTED'; } ) );
+	try {
+		$GLOBALS['rcs_response'] = '<!-- wp:rcs-test/remote-block /--><!<script></script>-- wp:rcs-test/remote-block /--><p>Visible</p>';
+		$template_out = do_blocks( do_shortcode( '[remote_content url="https://example.com/content" cache="false"]' ) );
+		rcs_assert( 0 === $ran_block && '<p>Visible</p>' === $template_out, 'remote block comment executed in template: ' . $template_out );
+	} finally {
+		unregister_block_type( 'rcs-test/remote-block' );
+	}
+	$fallback = rcs_render( array( 'url' => 'file:///none', 'fallback' => '<p>Down</p><!-- wp:latest-posts /--><!-- unclosed' ) );
+	rcs_assert( ! str_contains( $fallback, '<!--' ) && str_starts_with( $fallback, '<p>Down</p>' ) && ! str_contains( $fallback, 'wp:latest-posts' ), 'HTML comment survived in fallback: ' . $fallback );
+	// Expanding '[' to '&#091;' can push sanitized output past 1 MiB.
+	$error = null;
+	add_action( 'remote_content_shortcode_error', function ( $failure ) use ( &$error ) { $error = $failure; } );
+	$GLOBALS['rcs_response'] = str_repeat( '[', 200000 );
+	rcs_assert( '' === rcs_render() && 'output_too_large' === $error?->get_error_code(), 'post-sanitization output size limit was not enforced' );
+} );
+rcs_case( 'author-saved blocks decode escaped selectors and lookbehind patterns', function () {
+	$old_user = get_current_user_id();
+	$author = wp_insert_user( array( 'user_login' => 'rcs-reg-author-' . wp_generate_uuid4(), 'user_pass' => wp_generate_password(), 'role' => 'author' ) );
+	rcs_assert( ! is_wp_error( $author ), 'could not create author fixture' );
+	$post_id = 0;
+	try {
+		wp_set_current_user( $author );
+		$block = serialize_block( array(
+			'blockName' => 'remote-content-shortcode/remote-content',
+			'attrs' => array(
+				'url' => 'https://example.com/content',
+				'selector' => 'main > a[href*="?x&y"]',
+				'remove' => 'aside > span',
+				'find' => '~(?<=Price: )\d+~',
+				'replace' => '99',
+				'cache' => false,
+			),
+			'innerBlocks' => array(),
+			'innerHTML' => '',
+			'innerContent' => array(),
+		) );
+		$post_id = wp_insert_post( array( 'post_title' => 'Author selector test', 'post_status' => 'publish', 'post_content' => wp_slash( $block ) ), true );
+		rcs_assert( ! is_wp_error( $post_id ), 'could not save author post' );
+		wp_set_current_user( 0 );
+		$GLOBALS['rcs_response'] = '<main><a href="https://example.com/?x&amp;y">Price: 42</a><aside><span>Drop</span></aside></main>';
+		$rendered = apply_filters( 'the_content', get_post_field( 'post_content', $post_id ) );
+		rcs_assert( str_contains( $rendered, 'Price: 99' ) && ! str_contains( $rendered, 'Drop' ), 'author-saved selector or lookbehind failed: ' . $rendered );
+	} finally {
+		if ( $post_id ) { wp_delete_post( $post_id, true ); }
+		wp_set_current_user( $old_user );
+		require_once ABSPATH . 'wp-admin/includes/user.php';
+		wp_delete_user( $author );
+	}
+} );
+rcs_case( 'addresses that cannot work are removed, not broken', function () {
+	add_filter( 'remote_content_shortcode_resource_origins', $trust = static fn() => array( 'https://example.com' ) );
+	try {
+		$GLOBALS['rcs_response'] = '<a href="javascript:void(0)">Menu</a><a href="java&#9;script:x">Tab</a><a href="data:text/html,x">Data</a><img src="data:image/gif;base64,R0lG" alt="a"><img src="/b c.png" alt="b">';
+		rcs_assert( '<a>Menu</a><a>Tab</a><a>Data</a><img alt="a"><img src="https://example.com/b%20c.png" alt="b">' === rcs_render(), 'an unusable address was rewritten: ' . rcs_render() );
+	} finally { remove_filter( 'remote_content_shortcode_resource_origins', $trust ); }
+} );
+rcs_case( 'several matches and text blocks stay apart', function () {
+	$GLOBALS['rcs_response'] = '<ul><li>One</li><li>Two<br>Three</li></ul>';
+	rcs_assert( "<li>One</li>\n<li>Two<br>Three</li>" === rcs_render( array( 'selector' => 'li' ) ), 'matches run together' );
+	rcs_assert( array( 'One', 'Two', 'Three' ) === preg_split( '/\s+/', rcs_render( array( 'strip_tags' => 'true' ) ) ), 'words of separate blocks run together' );
+} );
+rcs_case( 'common spellings of true and false work, and unclear values keep the default', function () {
+	foreach ( array( 'yes' => 'Hello', 'On' => 'Hello', '1' => 'Hello', 'no' => '<p>Hello</p>', 'maybe' => '<p>Hello</p>', '' => '<p>Hello</p>' ) as $value => $expected ) {
+		rcs_assert( $expected === rcs_render( array( 'strip_tags' => (string) $value ) ), "strip_tags=\"$value\" was misread" );
+	}
+	$GLOBALS['rcs_requests'] = array();
+	Remote_Content_Shortcode_Budget::reset();
+	foreach ( array( 'no', 'off', '0' ) as $value ) { rcs_render( array( 'cache' => $value ) ); rcs_render( array( 'cache' => $value ) ); }
+	rcs_assert( 6 === count( $GLOBALS['rcs_requests'] ), 'an import with caching turned off was cached' );
+	$GLOBALS['rcs_requests'] = array();
+	Remote_Content_Shortcode_Budget::reset();
+	foreach ( array( '1h', '', '3600' ) as $value ) { rcs_render( array( 'cache' => 'true', 'cache_ttl' => $value, 'stale_ttl' => 'none', 'timeout' => 'long' ) ); }
+	rcs_assert( 1 === count( $GLOBALS['rcs_requests'] ) && 9 < $GLOBALS['rcs_requests'][0]['args']['timeout'], 'an unclear number did not keep its default' );
+} );
+rcs_case( 'forwarded parameters leave the source query alone', function () {
+	$_GET = array( 'page' => '2', 'user_name' => 'ann lee' );
+	foreach ( array(
+		array( 'https://example.com/p?fq=a&fq=b&user.name=x&flag&page=1#part', 'page', 'https://example.com/p?fq=a&fq=b&user.name=x&flag&page=2' ),
+		array( 'https://example.com/p?user.name=x', 'user.name', 'https://example.com/p?user.name=ann%20lee' ),
+		array( 'https://example.com/p', 'page,missing', 'https://example.com/p?page=2' ),
+		array( 'https://example.com/p?fq=a&fq=b', 'missing', 'https://example.com/p?fq=a&fq=b' ),
+		array( 'https://example.com/p?a=1&#038;b=2&#38;c=3&amp;d=4', '', 'https://example.com/p?a=1&b=2&c=3&d=4' ),
+	) as list( $url, $params, $expected ) ) {
+		$GLOBALS['rcs_requests'] = array();
+		rcs_render( array( 'url' => $url, 'params' => $params ) );
+		rcs_assert( $expected === $GLOBALS['rcs_requests'][0]['url'], 'requested ' . $GLOBALS['rcs_requests'][0]['url'] );
+	}
+} );
+rcs_case( 'output without content shows the fallback', function () {
+	$error = null;
+	add_action( 'remote_content_shortcode_error', function ( $failure ) use ( &$error ) { $error = $failure; } );
+	$GLOBALS['rcs_response'] = " \r\n";
+	rcs_assert( '<p>None</p>' === rcs_render( array( 'fallback' => '<p>None</p>' ) ) && '' === rcs_render(), 'an empty response hid the fallback' );
+	$GLOBALS['rcs_response'] = "<main>Gone</main>\n";
+	rcs_assert( 'None' === rcs_render( array( 'find' => '~<main>.*</main>~', 'fallback' => 'None' ) ), 'empty output hid the fallback' );
+	rcs_assert( null === $error, 'empty output was reported as a failed request' );
+} );
+rcs_case( 'a transfer that runs out of time is reported as a timeout', function () {
+	$error = null;
+	add_action( 'remote_content_shortcode_error', function ( $failure ) use ( &$error ) { $error = $failure; } );
+	$GLOBALS['rcs_response'] = new WP_Error( 'http_request_failed', 'cURL error 28: Operation timed out after 5001 milliseconds with 0 bytes received' );
+	rcs_assert( '' === rcs_render() && 'request_timeout' === $error?->get_error_code(), 'a timeout was reported as another failure' );
 } );
 
 delete_option( 'rcs_test_secret' );

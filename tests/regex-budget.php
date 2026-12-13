@@ -4,7 +4,7 @@
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
-require_once dirname( __DIR__ ) . '/remote-content-shortcode.php';
+require_once getenv( 'RCS_PLUGIN_FILE' ) ?: dirname( __DIR__ ) . '/remote-content-shortcode.php';
 $seen = false;
 $error = null;
 add_action( 'remote_content_shortcode_error', function ( $diagnostic ) use ( &$error ) { $error = $diagnostic; } );

@@ -4,7 +4,7 @@
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
-require_once dirname( __DIR__ ) . '/remote-content-shortcode.php';
+require_once getenv( 'RCS_PLUGIN_FILE' ) ?: dirname( __DIR__ ) . '/remote-content-shortcode.php';
 
 if ( ! is_admin() || ! shortcode_exists( 'remote_content' ) ) {
 	throw new RuntimeException( 'Run with WP_ADMIN=true before loading WordPress.' );

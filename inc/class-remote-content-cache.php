@@ -10,20 +10,43 @@ class Remote_Content_Shortcode_Cache {
 	const MAX_BYTES = 8388608;
 	const FETCH_SLOTS = 'rcs_v3_fetch_slot_';
 	private static $runtime_indexes = array();
+	private static $page_responses = array();
 
-	public static function flush_runtime_cache() { self::$runtime_indexes = array(); }
+	public static function flush_runtime_cache() {
+		self::$runtime_indexes = array();
+		self::$page_responses = array();
+	}
+
+	/** The index can also change through the options API, so never keep an older copy. */
+	public static function option_changed( $option ) {
+		if ( self::INDEX === $option ) { self::flush_runtime_cache(); }
+	}
+
+	/** Each public source is tried once per page, so one that is down cannot use up the time and fetches of the others. */
+	public static function page_response( $key, $fetch ) {
+		if ( isset( self::$page_responses[ $key ] ) ) { return self::$page_responses[ $key ]; }
+		$response = $fetch();
+		// These two describe this server at this moment, not the source.
+		if ( ! is_wp_error( $response ) || ! in_array( $response->get_error_code(), array( 'request_busy', 'request_budget_exceeded' ), true ) ) { self::$page_responses[ $key ] = $response; }
+		return $response;
+	}
 
 	/** Four fixed slots bound both active work and abandoned admission metadata. */
 	public static function acquire_fetch( $key ) {
-		$token = self::lock();
-		if ( false === $token ) { return false; }
+		// Another import holds this lock for a few milliseconds. Wait for it instead of showing nothing.
+		for ( $attempt = 0; false === ( $token = self::lock() ); ++$attempt ) {
+			if ( 10 === $attempt ) { return false; }
+			usleep( random_int( 5000, 15000 ) );
+		}
 		try {
 			global $wpdb;
 			$slots = array(); $hash = hash( 'sha256', $key ); $now = time();
-			for ( $id = 0; $id < 4; ++$id ) {
-				$name = self::FETCH_SLOTS . $id;
-				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Admission reads must bypass stale option caches.
-				$raw = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $name ) );
+			$names = array( self::FETCH_SLOTS . '0', self::FETCH_SLOTS . '1', self::FETCH_SLOTS . '2', self::FETCH_SLOTS . '3' );
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Read all slots under the lock, bypassing stale option caches.
+			$rows = $wpdb->get_results( $wpdb->prepare( "SELECT option_name, option_value FROM {$wpdb->options} WHERE option_name IN (%s, %s, %s, %s)", $names[0], $names[1], $names[2], $names[3] ), OBJECT_K );
+			if ( $wpdb->last_error ) { return false; }
+			foreach ( $names as $id => $name ) {
+				$raw = $rows[ $name ]->option_value ?? null;
 				$slot = is_string( $raw ) ? maybe_unserialize( $raw ) : false;
 				if ( is_array( $slot ) && ( $slot['expires'] ?? 0 ) > $now ) {
 					if ( ( $slot['key'] ?? '' ) === $hash ) { return false; }
@@ -35,7 +58,7 @@ class Remote_Content_Shortcode_Cache {
 				$lease = array( 'id' => $id, 'token' => wp_generate_uuid4(), 'expires' => $now + 35, 'key' => $hash );
 				// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Atomic insertion checks that this allocator still owns the mutation lock.
 				$inserted = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) SELECT %s, %s, 'off' FROM {$wpdb->options} AS owner WHERE owner.option_name = %s AND owner.option_value = %s", self::FETCH_SLOTS . $id, maybe_serialize( $lease ), self::LOCK, $token ) );
-				wp_cache_delete( self::FETCH_SLOTS . $id, 'options' ); wp_cache_delete( 'notoptions', 'options' );
+				self::forget( self::FETCH_SLOTS . $id );
 				return 1 === $inserted ? $lease : false;
 			}
 			return false;
@@ -51,7 +74,13 @@ class Remote_Content_Shortcode_Cache {
 		$name = self::FETCH_SLOTS . $id;
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Independent ownership-checked release never needs the allocation/cache mutex.
 		$wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s", $name, $value ) );
-		wp_cache_delete( $name, 'options' ); wp_cache_delete( 'notoptions', 'options' );
+		self::forget( $name );
+	}
+	/** Drop one name from the options cache, not the whole site's list of missing options. */
+	private static function forget( $name ) {
+		wp_cache_delete( $name, 'options' );
+		$missing = wp_cache_get( 'notoptions', 'options' );
+		if ( is_array( $missing ) && isset( $missing[ $name ] ) ) { unset( $missing[ $name ] ); wp_cache_set( 'notoptions', $missing, 'options' ); }
 	}
 
 	private static function id( $key ) { return 'rcs_v2_' . hash( 'sha256', (string) $key ); }
@@ -110,8 +139,7 @@ class Remote_Content_Shortcode_Cache {
 		global $wpdb;
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- INSERT IGNORE provides atomic acquisition without add_option upsert races.
 		$inserted = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'off')", self::LOCK, $token ) );
-		wp_cache_delete( self::LOCK, 'options' );
-		wp_cache_delete( 'notoptions', 'options' );
+		self::forget( self::LOCK );
 		return 1 === $inserted;
 	}
 	private static function lock() {
@@ -220,9 +248,6 @@ class Remote_Content_Shortcode_Cache {
 	}
 }
 
-foreach ( array( 'added_option', 'updated_option', 'deleted_option' ) as $remote_content_shortcode_cache_option_hook ) {
-	add_action( $remote_content_shortcode_cache_option_hook, static function ( $option ) {
-		if ( Remote_Content_Shortcode_Cache::INDEX === $option ) { Remote_Content_Shortcode_Cache::flush_runtime_cache(); }
-	} );
-}
-unset( $remote_content_shortcode_cache_option_hook );
+add_action( 'added_option', array( 'Remote_Content_Shortcode_Cache', 'option_changed' ) );
+add_action( 'updated_option', array( 'Remote_Content_Shortcode_Cache', 'option_changed' ) );
+add_action( 'deleted_option', array( 'Remote_Content_Shortcode_Cache', 'option_changed' ) );

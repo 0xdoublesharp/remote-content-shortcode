@@ -129,12 +129,15 @@ $cb_cases['URL rewriting rejects parser truncation'] = function () {
 	$html = str_repeat( '<div>', 600 ) . '<p>KEEP-ME</p>' . str_repeat( '</div>', 600 );
 	cb_error( Remote_Content_Shortcode_URLs::rewrite( $html, 'https://example.com/' ), 'invalid_html' );
 };
-foreach ( array( 'empty' => '', 'too long' => str_repeat( 'x', 8193 ), 'embedded whitespace' => 'two words', 'backslash' => 'a\\b', 'DEL' => "a\x7fb", 'scheme' => 'ftp://example.com/file', 'userinfo' => 'https://user@example.com/file' ) as $label => $value ) {
+foreach ( array( 'empty' => '', 'too long' => str_repeat( 'x', 8193 ), 'embedded control character' => "two\twords", 'backslash' => 'a\\b', 'DEL' => "a\x7fb", 'scheme' => 'ftp://example.com/file', 'userinfo' => 'https://user@example.com/file' ) as $label => $value ) {
 	$cb_cases[ 'URL attribute: ' . $label ] = function () use ( $value, $label ) {
 		$out = cb_attribute( 'href', $value );
 		cb_check( '<a>link</a>' === $out, 'Unsafe href survived: ' . $label );
 	};
 }
+$cb_cases['URL attribute keeps spaces as a browser would'] = function () {
+	cb_check( '<a href="https://example.com/files/My%20Report.pdf">link</a>' === cb_attribute( 'href', ' /files/My Report.pdf ' ) && '<a href="tel:+1%20555%200100">link</a>' === cb_attribute( 'href', 'tel:+1 555 0100' ), 'An address with a space was lost' );
+};
 $cb_cases['URL normalization produces a parseable HTTP authority'] = function () {
 	// Requests can normalize a malformed port. Check the URL emitted to the caller.
 	$out = cb_attribute( 'href', 'https://example.com:bad/file' );
@@ -224,8 +227,8 @@ $cb_cases['HTML selection and URL rewriting strip a leading UTF-8 BOM'] = functi
 	cb_check( '<p>café <a href="https://example.com/next">next</a></p>' === Remote_Content_Shortcode_URLs::rewrite( $with_bom, 'https://example.com/page' ), 'URL rewriting retained the BOM or changed UTF-8 content' );
 };
 $cb_cases['HTML handles an empty document and strips encoding instructions'] = function () {
-	$out = Remote_Content_Shortcode_HTML::transform( '<!DOCTYPE html>', '', '' );
-	cb_check( is_string( $out ) && str_contains( $out, '<!DOCTYPE html>' ) && ! str_contains( $out, '<?xml' ), 'Empty document serialization failed' );
+	cb_check( '' === Remote_Content_Shortcode_HTML::transform( '<!DOCTYPE html>', '', '' ), 'Empty document serialization failed' );
+	cb_check( '<html><body><p>Привет</p></body></html>' === Remote_Content_Shortcode_HTML::transform( '<!DOCTYPE html><p>Привет</p>', '', '' ), 'Whole document output changed its text or kept an encoding instruction' );
 };
 foreach ( array( 'remove' => array( '', 'foo|a' ), 'select' => array( 'foo|a', '' ) ) as $label => $selectors ) {
 	$cb_cases[ 'HTML invalid XPath namespace in ' . $label ] = function () use ( $selectors ) {

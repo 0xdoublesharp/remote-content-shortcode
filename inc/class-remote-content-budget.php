@@ -7,7 +7,10 @@ class Remote_Content_Shortcode_Budget {
 	private static $bytes = 0;
 	private static $deadline = null;
 	/** Long-lived workers must reset this at an actual request boundary. */
-	public static function reset() { self::$renders = 0; self::$fetches = 0; self::$bytes = 0; self::$deadline = null; }
+	public static function reset() {
+		self::$renders = 0; self::$fetches = 0; self::$bytes = 0; self::$deadline = null;
+		Remote_Content_Shortcode_Cache::flush_runtime_cache();
+	}
 	public static function render() {
 		self::$deadline = self::$deadline ?? ( microtime( true ) + 30 );
 		return ++self::$renders <= 32 && microtime( true ) < self::$deadline;
