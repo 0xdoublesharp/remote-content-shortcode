@@ -2,6 +2,22 @@
 (function () {
     'use strict';
 
+    // WordPress turns plain text with an address into a link, which breaks a shortcode pasted straight into a post.
+    // The HTML copy holds a Shortcode block, the same as copying one in the editor.
+    function copyShortcode(text) {
+        var copied = false;
+        function write(event) {
+            event.clipboardData.setData('text/plain', text);
+            event.clipboardData.setData('text/html', '<!-- wp:shortcode -->\n' + text + '\n<!-- /wp:shortcode -->');
+            event.preventDefault();
+            copied = true;
+        }
+        document.addEventListener('copy', write, true);
+        try { return document.execCommand('copy') && copied; }
+        catch (error) { return false; }
+        finally { document.removeEventListener('copy', write, true); }
+    }
+
     function setupCopy() {
         document.querySelectorAll('[data-rcs-copy]').forEach(function (button) {
             if (button.getAttribute('data-rcs-ready')) { return; }
@@ -18,10 +34,12 @@
                 button.setAttribute('aria-busy', 'true');
                 status.textContent = '';
                 try {
-                    if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
-                        throw new Error('Clipboard unavailable');
+                    if (!button.hasAttribute('data-rcs-shortcode') || field.value.indexOf('<!--') !== -1 || !copyShortcode(field.value)) {
+                        if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
+                            throw new Error('Clipboard unavailable');
+                        }
+                        await navigator.clipboard.writeText(field.value);
                     }
-                    await navigator.clipboard.writeText(field.value);
                     status.textContent = button.getAttribute('data-success');
                 } catch (error) {
                     var details = field.closest && field.closest('details');
@@ -40,6 +58,11 @@
 
     function setup() {
         setupCopy();
+        document.querySelectorAll('[data-rcs-confirm]').forEach(function (button) {
+            button.addEventListener('click', function (event) {
+                if (!window.confirm(button.getAttribute('data-rcs-confirm'))) { event.preventDefault(); }
+            });
+        });
         document.querySelectorAll('select[name="auth"]').forEach(function (auth) {
             var header = auth.form && auth.form.querySelector('input[name="header"]');
             var row = header && header.closest('tr');

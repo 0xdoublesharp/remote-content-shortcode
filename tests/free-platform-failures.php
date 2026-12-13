@@ -74,6 +74,41 @@ $tests['connection encryption and durable write failures preserve existing state
 		rcs_ff_assert( $old === get_option( Remote_Content_Shortcode_Connections::OPTION ), 'Failed storage lost an existing secret.' );
 	} finally { remove_filter( 'pre_update_option_' . Remote_Content_Shortcode_Connections::OPTION, $prevent, 10 ); }
 };
+$tests['lost database writes never report a connection as saved'] = static function () {
+	global $wpdb;
+	$input = rcs_ff_fixture(); $previous = $wpdb->suppress_errors();
+	$break = static function ( $statement, $nth, $expected ) use ( $input ) {
+		$seen = 0;
+		$filter = static function ( $sql ) use ( $statement, $nth, &$seen ) { return str_contains( $sql, $statement ) && ++$seen === $nth ? 'SELECT missing_column_for_test' : $sql; };
+		add_filter( 'query', $filter );
+		try { rcs_ff_error( Remote_Content_Shortcode_Connections::save( $input ), $expected ); }
+		finally { remove_filter( 'query', $filter ); }
+		rcs_ff_assert( $seen >= $nth, 'The write fault was not reached.' );
+	};
+	try {
+		$break( 'INSERT IGNORE INTO', 1, 'connection_busy' );
+		add_option( Remote_Content_Shortcode_Connections::LOCK, ( time() - 1 ) . ':abandoned', '', false );
+		$break( 'INSERT IGNORE INTO', 2, 'connection_busy' );
+		$break( 'AS inventory INNER JOIN', 1, 'connection_storage_failed' );
+		rcs_ff_assert( array() === Remote_Content_Shortcode_Connections::all(), 'A failed write published a connection.' );
+		rcs_ff_assert( 'failure-fixture' === Remote_Content_Shortcode_Connections::save( $input ), 'A failed write left the connection list locked.' );
+	} finally { $wpdb->suppress_errors( $previous ); delete_option( Remote_Content_Shortcode_Connections::LOCK ); }
+};
+$tests['malformed scopes and replaced credential sources stay private'] = static function () {
+	foreach ( array( 'invalid_scope' => array( 'auth' => array() ), 'invalid_origin' => array( 'origin' => 'https://' . str_repeat( 'é', 64 ) . '.example.com' ) ) as $code => $change ) { rcs_ff_error( Remote_Content_Shortcode_Connections::save( $change + rcs_ff_fixture() ), $code ); }
+	rcs_ff_assert( 'failure-fixture' === Remote_Content_Shortcode_Connections::save( rcs_ff_fixture() ), 'Could not seed connection.' );
+	rcs_ff_error( Remote_Content_Shortcode_Connections::secret( 'failure-fixture', 'malformed' ), 'secret_unavailable' );
+	$code = static fn( $sources ) => array( 'failure-fixture' => array( 'type' => 'constant', 'key' => 'RCS_FAULT_FIXTURE' ) ) + $sources;
+	$broken = static fn() => null;
+	add_filter( 'remote_content_shortcode_credentials', $code, 1 );
+	try {
+		rcs_ff_assert( array( 'failure-fixture' => array( 'read_only' => true ) ) === Remote_Content_Shortcode_Connections::all(), 'A saved connection replaced the one configured in code.' );
+		rcs_ff_error( Remote_Content_Shortcode_Connections::secret( 'failure-fixture' ), 'secret_unavailable' );
+	} finally { remove_filter( 'remote_content_shortcode_credentials', $code, 1 ); }
+	add_filter( 'remote_content_shortcode_credentials', $broken, 99 );
+	try { rcs_ff_assert( array() === Remote_Content_Shortcode_Connections::all() && 'failure-fixture' === Remote_Content_Shortcode_Connections::save( rcs_ff_fixture() ), 'A malformed credential filter broke connection storage.' ); }
+	finally { remove_filter( 'remote_content_shortcode_credentials', $broken, 99 ); }
+};
 $tests['broken scope parsing cannot publish or resolve saved connections'] = static function () {
 	rcs_ff_assert( 'failure-fixture' === Remote_Content_Shortcode_Connections::save( rcs_ff_fixture() ), 'Could not seed connection.' );
 	rcs_ff_override( 'wp_parse_url', false, false, static function () {
@@ -92,11 +127,65 @@ $tests['support copy remains available without crypto DOM curl or an internal ob
 		} );
 	} );
 	rcs_ff_missing( array( 'sodium_crypto_secretbox' ), static function () { rcs_ff_assert( str_contains( rcs_ff_page( 'help' ), 'Authenticated encryption: available' ), 'OpenSSL-only support capability was missed.' ); } );
+	rcs_ff_override( 'file_get_contents', '', false, static function () {
+		rcs_ff_assert( str_contains( rcs_ff_page( 'help' ), 'DNS resolvers: unavailable' ), 'Missing DNS resolvers were not reported in support copy.' );
+	} );
 };
 $tests['usage database failure renders an empty bounded scan'] = static function () {
 	rcs_ff_assert( uopz_set_return( wpdb::class, 'get_results', null ), 'Could not inject usage query failure.' );
 	try { $html = rcs_ff_page( 'usage' ); rcs_ff_assert( str_contains( $html, 'Usage pagination' ) && ! str_contains( $html, 'data-rcs-usage=' ), 'Database failure did not produce an empty safe usage list.' ); }
 	finally { uopz_unset_return( wpdb::class, 'get_results' ); }
+};
+$tests['dismissing the upgrade notice saves the choice, then returns to the page it came from'] = static function () {
+	$option = 'rcs_v2_upgrade_notice_dismissed'; $dismissed = get_option( $option, null ); $exit = ini_get( 'uopz.exit' );
+	$page = admin_url( 'tools.php?page=remote-content-shortcode&tab=builder' ); $sent = array();
+	delete_option( $option );
+	uopz_allow_exit( false );
+	rcs_ff_assert( uopz_set_return( 'wp_safe_redirect', static function ( $location ) use ( &$sent ) { $sent[] = $location; return true; }, true ), 'Could not observe the redirect.' );
+	try {
+		foreach ( array( $page, '' ) as $referer ) {
+			$_REQUEST = array( 'rcs_upgrade_nonce' => wp_create_nonce( 'rcs_dismiss_upgrade_notice' ), '_wp_http_referer' => $referer );
+			Remote_Content_Shortcode_Admin::dismiss_upgrade_notice();
+		}
+		rcs_ff_assert( '1' === get_option( $option ) && array( $page, admin_url( 'tools.php?page=remote-content-shortcode&tab=usage' ) ) === $sent, 'Dismissal was not saved or did not return to the previous page.' );
+	} finally {
+		uopz_unset_return( 'wp_safe_redirect' );
+		uopz_allow_exit( (bool) $exit );
+		null === $dismissed ? delete_option( $option ) : update_option( $option, $dismissed, false );
+	}
+};
+$tests['charset conversion degrades cleanly when iconv or mbstring is unavailable'] = static function () {
+	require_once dirname( getenv( 'RCS_PLUGIN_FILE' ) ?: dirname( __DIR__ ) . '/remote-content-shortcode.php' ) . '/inc/class-remote-content-charset.php';
+	$sjis = iconv( 'UTF-8', 'CP932', '日本語' );
+	$cp1250 = iconv( 'UTF-8', 'CP1250', 'Łódź' );
+	rcs_ff_missing( array( 'iconv' ), static function () use ( $sjis, $cp1250 ) {
+		rcs_ff_assert( '日本語' === Remote_Content_Shortcode_Charset::to_utf8( $sjis, 'text/html; charset=Shift_JIS' ), 'mbstring fallback failed for Shift_JIS.' );
+		$scrubbed = Remote_Content_Shortcode_Charset::to_utf8( $cp1250, 'text/html; charset=windows-1250' );
+		rcs_ff_assert( preg_match( '//u', $scrubbed ) && str_contains( $scrubbed, "\u{FFFD}" ), 'Unsupported mbstring encoding did not fall back to UTF-8 scrubbing.' );
+	} );
+	rcs_ff_missing( array( 'iconv', 'mb_convert_encoding' ), static function () use ( $sjis ) {
+		$scrubbed = Remote_Content_Shortcode_Charset::to_utf8( $sjis, 'text/html; charset=Shift_JIS' );
+		rcs_ff_assert( preg_match( '//u', $scrubbed ) && str_contains( $scrubbed, "\u{FFFD}" ), 'No-extension fallback did not scrub invalid bytes.' );
+	} );
+};
+$tests['upgrade notice skips saving state when the post scan fails'] = static function () {
+	global $wpdb;
+	$dismissed = 'rcs_v2_upgrade_notice_dismissed'; $checked = 'rcs_v2_upgrade_notice_checked';
+	$old = array( $dismissed => get_option( $dismissed, null ), $checked => get_option( $checked, null ) );
+	$previous = $wpdb->suppress_errors();
+	$break = static fn( $sql ) => str_contains( $sql, "FROM {$wpdb->posts}" ) ? 'SELECT missing_column_for_upgrade_test' : $sql;
+	delete_option( $dismissed ); delete_option( $checked );
+	add_filter( 'query', $break );
+	try {
+		ob_start();
+		Remote_Content_Shortcode_Admin::upgrade_notice();
+		$out = ob_get_clean();
+		rcs_ff_assert( '' === $out && false === get_option( $checked ), 'Database error during upgrade check persisted a false result.' );
+	} finally {
+		remove_filter( 'query', $break );
+		$wpdb->suppress_errors( $previous );
+		foreach ( $old as $option => $value ) { null === $value ? delete_option( $option ) : update_option( $option, $value, false ); }
+	}
 };
 $old = get_option( Remote_Content_Shortcode_Connections::OPTION, null ); $old_user = get_current_user_id(); $request = $_REQUEST; $failures = 0;
 $admin = get_user_by( 'login', 'rcs_admin' ); $admin_id = $admin ? $admin->ID : 1;

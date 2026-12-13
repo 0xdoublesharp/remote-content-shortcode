@@ -122,6 +122,7 @@ try {
 	rcs_builder_assert( 2 === $actions->length && 'test' === $actions->item( 0 )->getAttribute( 'value' ) && str_contains( $actions->item( 0 )->getAttribute( 'class' ), 'button-primary' ) && 'generate' === $actions->item( 1 )->getAttribute( 'value' ), 'The primary actions must follow the taught Test then Generate sequence.' );
 	$input = array( '_wpnonce' => wp_create_nonce( 'rcs_tools' ), 'rcs_action' => 'generate', 'url' => 'https://example.com/articles?language=en', 'selector' => '[title="example"]', 'method' => 'POST', 'body' => 'q=hello&limit=5' );
 	$expected = Remote_Content_Shortcode_Admin::process_action( $input ); $page = rcs_builder_page( $input );
+	rcs_builder_assert( 'unverified' === $page->evaluate( 'string(//*[@id="rcs-shortcode-panel"]/@data-state)' ), 'Generating without a test must not present a verified shortcode.' );
 	$field = $page->query( '//textarea[@aria-label="Generated shortcode"][@readonly]' )->item( 0 );
 	$copy = $page->query( '//button[@data-rcs-copy][@type="button"]' )->item( 0 );
 	rcs_builder_assert( null !== $field && $expected === $field->textContent && '' !== $field->getAttribute( 'id' ), 'Copying must use the exact generated shortcode, including encoded quotes and POST body.' );

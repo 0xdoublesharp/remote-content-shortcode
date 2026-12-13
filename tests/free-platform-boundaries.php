@@ -73,7 +73,7 @@ $tests['configured aliases reveal names only and malformed filters fail closed']
 		$all = Remote_Content_Shortcode_Connections::all();
 		rcs_fp_assert( array( 'php-defined' => array( 'read_only' => true ), 12 => array( 'read_only' => true ) ) === $all, 'Configured alias metadata disclosed scope, storage name or malformed aliases.' );
 		$html = rcs_fp_page( 'connections' );
-		rcs_fp_assert( str_contains( $html, 'Configured in PHP, read only.' ) && ! str_contains( $html, 'private-option-name' ) && ! str_contains( $html, 'private.invalid' ), 'Configured connection form exposed code-managed scope.' );
+		rcs_fp_assert( str_contains( $html, 'Managed in code or by an add-on, read only here.' ) && ! str_contains( $html, 'private-option-name' ) && ! str_contains( $html, 'private.invalid' ), 'Configured connection form exposed code-managed scope.' );
 		rcs_fp_error( Remote_Content_Shortcode_Connections::secret( 'php-defined' ), 'secret_unavailable' );
 	} finally { remove_filter( 'remote_content_shortcode_credentials', $code, 30 ); }
 	$bad = static fn() => false; add_filter( 'remote_content_shortcode_credentials', $bad, 30 );
@@ -130,13 +130,13 @@ $tests['connection scope changes cannot send a new secret through a captured old
 $tests['every connections POST path requires its own nonce and displays safe outcomes'] = static function () {
 	$input = rcs_fp_fixture(); $input['connection_action'] = 'save';
 	$html = rcs_fp_page( 'connections', $input );
-	rcs_fp_assert( str_contains( $html, 'Connection updated.' ) && ! str_contains( $html, 'platform-fixture-secret' ) && str_contains( $html, 'readonly' ) && str_contains( $html, 'name="delete_secret"' ), 'Connection save rendered unsafe metadata.' );
+	rcs_fp_assert( str_contains( $html, 'Connection “platform-fixture” saved.' ) && ! str_contains( $html, 'platform-fixture-secret' ) && str_contains( $html, 'readonly' ) && str_contains( $html, 'name="delete_secret"' ), 'Connection save rendered unsafe metadata.' );
 	$input['connection_action'] = 'unknown';
 	rcs_fp_assert( str_contains( rcs_fp_page( 'connections', $input ), 'invalid_action' ), 'Unknown connection action was not reported.' );
 	$input['connection_action'] = 'delete'; $input['alias'] = array();
 	rcs_fp_assert( str_contains( rcs_fp_page( 'connections', $input ), 'invalid_action' ), 'Malformed connection delete was accepted.' );
 	$input['alias'] = 'platform-fixture';
-	rcs_fp_assert( str_contains( rcs_fp_page( 'connections', $input ), 'Connection updated.' ), 'Connection delete did not render success.' );
+	rcs_fp_assert( str_contains( rcs_fp_page( 'connections', $input ), 'Connection deleted.' ), 'Connection delete did not render success.' );
 	$rows = array();
 	for ( $i = 0; $i < Remote_Content_Shortcode_Connections::LIMIT; ++$i ) { $rows[ 'full-' . $i ] = array( 'auth' => 'bearer', 'origin' => 'https://example.com', 'path' => '/endpoint', 'methods' => array( 'GET' ), 'sealed' => '' ); }
 	update_option( Remote_Content_Shortcode_Connections::OPTION, $rows, false );
@@ -183,9 +183,9 @@ $tests['usage pagination is bounded and never publishes post content'] = static 
 $tests['cache summary ignores malformed expired and foreign index entries'] = static function () {
 	$index = array( 'foreign' => array( 'expires' => time() + 100, 'bytes' => 999 ), 'rcs_v2_' . str_repeat( 'a', 64 ) => array( 'expires' => time() + 100, 'bytes' => 17 ), 'rcs_v2_' . str_repeat( 'b', 64 ) => array( 'expires' => time() - 1, 'bytes' => 22 ), 'rcs_v2_' . str_repeat( 'c', 64 ) => array( 'expires' => time() + 100, 'bytes' => -1 ), 'rcs_v2_' . str_repeat( 'd', 64 ) => 'broken' );
 	update_option( Remote_Content_Shortcode_Cache::INDEX, $index, false );
-	rcs_fp_assert( str_contains( rcs_fp_page( 'cache' ), 'Active indexed entries: 1. Stored bytes: 17.' ), 'Cache summary counted malformed or unrelated entries.' );
+	rcs_fp_assert( str_contains( rcs_fp_page( 'cache' ), 'Saved responses: 1 of 32. Size: 17 B of 8 MB.' ), 'Cache summary counted malformed or unrelated entries.' );
 	update_option( Remote_Content_Shortcode_Cache::INDEX, 'bad', false );
-	rcs_fp_assert( str_contains( rcs_fp_page( 'cache' ), 'Active indexed entries: 0. Stored bytes: 0.' ), 'Malformed cache index broke the page.' );
+	rcs_fp_assert( str_contains( rcs_fp_page( 'cache' ), 'Saved responses: 0 of 32. Size: 0 B of 8 MB.' ), 'Malformed cache index broke the page.' );
 };
 $tests['fetch API validates bodies filters and explicit filter bypass'] = static function () {
 	$plugin = RemoteContentShortcode::get_instance(); $requests = array();

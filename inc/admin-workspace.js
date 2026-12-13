@@ -8,34 +8,64 @@
         var preview = document.getElementById('rcs-preview-panel');
         var output = document.getElementById('rcs-shortcode-panel');
         var feedback = document.getElementById('rcs-editor-feedback');
+        var cleared = document.getElementById('rcs-clear-status');
         var revision = 0, requestId = 0;
         var messages = window.rcsEditorMessages;
-        if (!form || !preview || !output || !feedback || !messages) { return; }
-        function fingerprint() {
-            return JSON.stringify(Array.from(new FormData(form).entries()).filter(function (pair) {
-                return pair[0] !== '_wpnonce' && pair[0] !== '_wp_http_referer';
-            }));
+        if (!form || !preview || !output || !feedback || !cleared || !messages) { return; }
+        function fingerprints(data) {
+            var settings = Object.fromEntries(data || new FormData(form));
+            delete settings._wpnonce;
+            delete settings._wp_http_referer;
+            var code = JSON.stringify(settings);
+            // Tests bypass the visitor cache. Cache settings only change the shortcode.
+            delete settings.cache;
+            delete settings.cache_ttl;
+            delete settings.stale_ttl;
+            return { code: code, preview: JSON.stringify(settings) };
         }
-        var previewKey = (preview.querySelector('iframe') || preview.dataset.state === 'ready') ? fingerprint() : null;
-        var codeKey = output.querySelector('textarea') ? fingerprint() : null;
+        function previewResult(panel, key) {
+            return { key: key, state: panel.dataset.state, label: panel.querySelector('[role="status"]').textContent };
+        }
+        var initial = fingerprints();
+        var tested = preview.dataset.state === 'empty' ? null : previewResult(preview, initial.preview);
+        var codeKey = output.querySelector('textarea') ? initial.code : null;
         function status(panel, value, state) {
+            if (panel.dataset.state === state && panel.querySelector('[role="status"]').textContent === value) { return; }
             panel.dataset.state = state;
             panel.querySelector('[role="status"]').textContent = value;
         }
-        function stale() {
-            var key = fingerprint();
-            if (previewKey !== null && previewKey !== key) { status(preview, messages.stalePreview, 'stale'); }
-            if (codeKey !== null && codeKey !== key) {
+        function syncResults(keys) {
+            var matches = tested && tested.key === keys.preview;
+            if (tested) {
+                status(preview, matches ? tested.label : messages.stalePreview, matches ? tested.state : 'stale');
+                var frame = preview.querySelector('iframe');
+                if (frame && !matches) { frame.dataset.stalePreview = 'true'; }
+                else if (frame) { delete frame.dataset.stalePreview; }
+            }
+            if (codeKey === keys.code) {
+                var verified = matches && tested.state === 'ready';
+                status(output, verified ? messages.ready : messages.unverified, verified ? 'ready' : 'unverified');
+            } else if (codeKey !== null) {
                 status(output, messages.staleCode, 'stale');
                 var copied = output.querySelector('#rcs-copy-status');
                 if (copied) { copied.textContent = ''; }
             }
             var copy = output.querySelector('[data-rcs-copy]');
-            if (copy) { copy.disabled = codeKey !== key; }
+            if (copy) { copy.disabled = codeKey !== keys.code; }
         }
-        function changed() { revision++; stale(); }
+        function changed(event) {
+            revision++;
+            cleared.replaceChildren();
+            if (event.target.id === 'rcs-url' && event.target.hasAttribute('aria-invalid')) { clearUrlError(); }
+            if (tested || codeKey !== null) { syncResults(fingerprints()); }
+        }
         form.addEventListener('input', changed);
         form.addEventListener('change', changed);
+        // A browser cannot show its message for a value inside a closed group, so the buttons seem dead.
+        form.addEventListener('invalid', function (event) {
+            var group = event.target.closest('details');
+            if (group) { group.open = true; }
+        }, true);
         function replaceContents(target, source) {
             target.replaceChildren.apply(target, Array.from(source.childNodes));
         }
@@ -48,22 +78,36 @@
         window.addEventListener('resize', fitCode);
         output.addEventListener('toggle', fitCode, true);
         fitCode();
+        function clearUrlError() {
+            var field = form.querySelector('#rcs-url');
+            field.removeAttribute('aria-invalid');
+            field.setAttribute('aria-describedby', 'rcs-help-url');
+            document.querySelectorAll('#rcs-error-url, .rcs-url-notice').forEach(function (element) { element.remove(); });
+        }
         function fieldError(response) {
             var field = form.querySelector('#rcs-url');
             var incoming = response.querySelector('#rcs-url');
-            var oldError = form.querySelector('#rcs-error-url');
-            if (oldError) { oldError.remove(); }
+            clearUrlError();
             if (incoming.getAttribute('aria-invalid') === 'true') {
                 field.setAttribute('aria-invalid', 'true');
                 field.setAttribute('aria-describedby', incoming.getAttribute('aria-describedby'));
                 var error = response.querySelector('#rcs-error-url');
                 if (error) { field.insertAdjacentElement('afterend', error); }
-            } else {
-                field.removeAttribute('aria-invalid');
-                field.setAttribute('aria-describedby', 'rcs-help-url');
             }
         }
-        feedback.addEventListener('click', function (event) {
+        function showError(target, text) {
+            var notice = document.createElement('div'), line = document.createElement('p');
+            notice.className = 'notice notice-error';
+            line.textContent = text;
+            notice.append(line);
+            target.replaceChildren(notice);
+        }
+        function focusResult(destination) {
+            if (destination !== form.querySelector('#rcs-url')) { destination.setAttribute('tabindex', '-1'); }
+            destination.focus({ preventScroll: true });
+            destination.scrollIntoView({ block: 'start' });
+        }
+        workspace.addEventListener('click', function (event) {
             if (!event.target.closest('a[href="#rcs-url"]')) { return; }
             event.preventDefault();
             var field = form.querySelector('#rcs-url');
@@ -71,19 +115,21 @@
         });
         form.addEventListener('submit', async function (event) {
             var action = event.submitter && event.submitter.value;
-            if (action !== 'test' && action !== 'generate') { return; }
+            if (action !== 'test' && action !== 'generate' && action !== 'clear') { return; }
             event.preventDefault();
             if (workspace.getAttribute('aria-busy') === 'true') { return; }
-            var key = fingerprint(), version = revision, id = ++requestId;
+            var clearing = action === 'clear', report = clearing ? cleared : feedback;
             var body = new FormData(form);
+            var keys = fingerprints(body), version = revision, id = ++requestId;
             body.set('rcs_action', action);
             var controller = new AbortController();
             var deadline = window.setTimeout(function () { controller.abort(); }, 20000);
             workspace.setAttribute('aria-busy', 'true');
-            var buttons = form.querySelectorAll('button[value="test"], button[value="generate"]');
-            buttons.forEach(function (button) { button.disabled = true; });
-            feedback.removeAttribute('data-quiet');
-            feedback.textContent = action === 'test' ? messages.testing : messages.generating;
+            var buttons = form.querySelectorAll('button[name="rcs_action"]');
+            // Disabling the focused button would drop keyboard focus. The busy check blocks repeats.
+            buttons.forEach(function (button) { button.setAttribute('aria-disabled', 'true'); });
+            if (!clearing) { feedback.removeAttribute('data-quiet'); }
+            report.textContent = clearing ? messages.clearing : (action === 'test' ? messages.testing : messages.generating);
             try {
                 var response = await fetch(form.action || location.href, {
                     method: 'POST', body: body, credentials: 'same-origin', cache: 'no-store', signal: controller.signal
@@ -94,9 +140,15 @@
                 if (!next || !next.querySelector('#rcs-preview-panel') || !next.querySelector('#rcs-shortcode-panel') || !next.querySelector('#rcs-url')) {
                     throw new Error('Editor response missing');
                 }
-                if (id !== requestId || version !== revision || key !== fingerprint()) {
+                if (clearing) {
+                    fieldError(next);
+                    replaceContents(cleared, next.querySelector('#rcs-editor-feedback'));
+                    return;
+                }
+                var current = fingerprints();
+                if (id !== requestId || version !== revision || keys.code !== current.code) {
                     feedback.textContent = messages.changedDuringRequest;
-                    stale();
+                    syncResults(current);
                     return;
                 }
                 fieldError(next);
@@ -106,52 +158,59 @@
                     var content = preview.querySelector('#rcs-preview-content');
                     var incomingContent = incoming.querySelector('#rcs-preview-content');
                     var oldFrame = content.querySelector('iframe');
-                    var incomingFrame = incomingContent.querySelector('iframe');
-                    var keepFrame = oldFrame && !incomingFrame && incoming.dataset.state !== 'ready';
-                    if (keepFrame) { oldFrame.remove(); }
-                    replaceContents(content, incomingContent);
-                    if (keepFrame) {
+                    if (incoming.dataset.state === 'empty') {
+                        // The settings were refused before a test, so the earlier result stays but is out of date.
+                        if (tested) { tested.key = null; }
+                    } else if (oldFrame && incoming.dataset.state !== 'ready' && !incomingContent.querySelector('iframe')) {
+                        var caption = document.createElement('p');
+                        caption.className = 'rcs-preview-note';
+                        caption.textContent = messages.previousPreview;
+                        oldFrame.remove();
+                        replaceContents(content, incomingContent);
                         oldFrame.dataset.stalePreview = 'true';
-                        content.prepend(oldFrame);
+                        content.prepend(caption, oldFrame);
                         status(preview, messages.stalePreview, 'stale');
-                        previewKey = null;
+                        tested = null;
                     } else {
-                        status(preview, incoming.querySelector('[role="status"]').textContent, incoming.dataset.state);
-                        previewKey = (incomingFrame || preview.dataset.state === 'ready') ? key : null;
+                        replaceContents(content, incomingContent);
+                        tested = previewResult(incoming, keys.preview);
                     }
                 }
                 var nextCode = next.querySelector('#rcs-shortcode-panel');
-                if (nextCode.querySelector('#rcs-generated-shortcode')) {
+                var refused = !nextCode.querySelector('#rcs-generated-shortcode');
+                if (!refused) {
                     replaceContents(output.querySelector('#rcs-shortcode-content'), nextCode.querySelector('#rcs-shortcode-content'));
-                    codeKey = key;
-                    var verified = previewKey === key && preview.dataset.state === 'ready';
-                    status(output, verified ? messages.ready : messages.unverified, verified ? 'ready' : 'unverified');
+                    codeKey = keys.code;
                     document.dispatchEvent(new Event('rcs:output'));
                     fitCode();
                 } else {
-                    codeKey = null;
-                    if (output.querySelector('textarea')) { status(output, messages.cannotGenerate, 'stale'); }
                     var problem = nextCode.querySelector('.notice');
                     if (problem) { feedback.append(problem); }
                 }
-                stale();
+                syncResults(keys);
+                if (refused && output.querySelector('textarea')) { status(output, messages.cannotGenerate, 'stale'); }
                 if (!feedback.textContent.trim()) {
-                    feedback.textContent = action === 'test' ? messages.testComplete : messages.generated;
+                    feedback.textContent = action === 'test' ? messages.testComplete
+                        : (preview.querySelector('iframe') ? messages.generated : messages.generatedOnly);
                     feedback.setAttribute('data-quiet', 'true');
                 }
-                if (window.matchMedia('(max-width: 1100px)').matches && !feedback.querySelector('.notice-error')) {
+                if (window.matchMedia('(max-width: 1100px)').matches) {
+                    var invalid = form.querySelector('#rcs-url[aria-invalid="true"]');
                     var destination = action === 'test' ? preview : output;
-                    destination.setAttribute('tabindex', '-1');
-                    destination.focus({ preventScroll: true });
-                    destination.scrollIntoView({ block: 'start' });
+                    focusResult(invalid || (feedback.querySelector('.notice-error') ? feedback : destination));
                 }
             } catch (error) {
-                feedback.textContent = messages.networkError;
-                if (preview.querySelector('iframe')) { status(preview, messages.stalePreview, 'stale'); previewKey = null; }
+                showError(report, messages.networkError);
+                if (clearing) { return; }
+                if (action === 'test' && tested) {
+                    tested.key = null;
+                    syncResults(fingerprints());
+                }
+                if (window.matchMedia('(max-width: 1100px)').matches) { focusResult(feedback); }
             } finally {
                 window.clearTimeout(deadline);
                 workspace.setAttribute('aria-busy', 'false');
-                buttons.forEach(function (button) { button.disabled = false; });
+                buttons.forEach(function (button) { button.removeAttribute('aria-disabled'); });
             }
         });
     }

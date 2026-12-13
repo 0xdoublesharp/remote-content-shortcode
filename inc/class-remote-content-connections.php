@@ -10,7 +10,6 @@ class Remote_Content_Shortcode_Connections {
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Atomic acquisition prevents concurrent inventory writes from restoring removed secrets.
 		$inserted = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'off')", self::LOCK, $token ) );
 		wp_cache_delete( self::LOCK, 'options' );
-		wp_cache_delete( 'notoptions', 'options' );
 		return 1 === $inserted;
 	}
 	private static function unlock( $token ) {
@@ -131,6 +130,10 @@ class Remote_Content_Shortcode_Connections {
 	}
 	public static function save( $input ) {
 		$authorized = self::authorized( $input ); if ( is_wp_error( $authorized ) ) { return $authorized; }
+		// Pasted values often carry a space at either end. Only a Basic password may really need it.
+		foreach ( array( 'alias', 'origin', 'path', 'header', 'secret' ) as $key ) {
+			if ( is_string( $input[ $key ] ?? null ) && ( 'secret' !== $key || 'basic' !== ( $input['auth'] ?? null ) ) ) { $input[ $key ] = trim( $input[ $key ], ' ' ); }
+		}
 		$alias = $input['alias'] ?? null;
 		if ( ! self::alias_valid( $alias ) ) { return new WP_Error( 'invalid_alias' ); }
 		if ( self::code_alias( $alias ) ) { return new WP_Error( 'read_only_alias' ); }
@@ -138,6 +141,7 @@ class Remote_Content_Shortcode_Connections {
 		$token = self::lock(); if ( false === $token ) { return new WP_Error( 'connection_busy' ); }
 		try {
 			$rows = self::stored();
+			if ( ! empty( $input['new_connection'] ) && isset( $rows[ $alias ] ) ) { return new WP_Error( 'duplicate_alias' ); }
 			if ( ! isset( $rows[ $alias ] ) && count( $rows ) >= self::LIMIT ) { return new WP_Error( 'connection_limit' ); }
 			$value = $input['secret'] ?? ''; $sealed = $rows[ $alias ]['sealed'] ?? '';
 			if ( ! is_string( $value ) || strlen( $value ) > 8192 || preg_match( '/[\x00-\x1f\x7f]/', $value ) ) { return new WP_Error( 'invalid_secret' ); }
@@ -145,7 +149,7 @@ class Remote_Content_Shortcode_Connections {
 			elseif ( '' !== $value ) {
 				if ( ( 'basic' === $scope['auth'] && ! str_contains( $value, ':' ) ) || ( 'bearer' === $scope['auth'] && preg_match( '/\s/', $value ) ) ) { return new WP_Error( 'invalid_secret' ); }
 				$sealed = Remote_Content_Shortcode_Secrets::seal( $value ); if ( is_wp_error( $sealed ) ) { return $sealed; }
-			} elseif ( '' === $sealed && ! isset( $rows[ $alias ] ) ) { return new WP_Error( 'missing_secret' ); }
+			} elseif ( ! isset( $rows[ $alias ] ) || ( '' !== $sealed && $scope['auth'] !== $rows[ $alias ]['auth'] ) ) { return new WP_Error( 'missing_secret' ); }
 			$rows[ $alias ] = $scope + array( 'sealed' => $sealed );
 			return self::write( $rows, $token ) ? $alias : new WP_Error( 'connection_storage_failed' );
 		} finally { self::unlock( $token ); }
