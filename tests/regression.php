@@ -58,10 +58,13 @@ add_filter( 'pre_http_request', function ( $pre, $args, $url ) {
 	return array( 'headers' => array(), 'body' => $rcs_response, 'response' => array( 'code' => 200, 'message' => 'OK' ), 'cookies' => array() );
 }, 10, 3 );
 
-rcs_case( 'normal shortcode parsing renders selected content', function () {
-	$GLOBALS['rcs_response'] = '<div>Ignored</div><p class="keep">Kept</p>';
-	$out = do_shortcode( '[remote_content url="https://example.com/content" selector=".keep" cache="false"]' );
-	rcs_assert( str_contains( $out, 'Kept' ) && ! str_contains( $out, 'Ignored' ), 'shortcode parser integration failed' );
+rcs_case( 'WordPress listing example selects the article and removes ads', function () {
+	$file = getenv( 'RCS_PLUGIN_FILE' ) ?: dirname( __DIR__ ) . '/remote-content-shortcode.php';
+	$readme = file_get_contents( dirname( $file ) . '/readme.txt' );
+	rcs_assert( 1 === preg_match( '/^`(\[remote_content [^\r\n]+\])`\r?$/m', $readme, $example ), 'Missing shortcode example in readme.txt' );
+	$GLOBALS['rcs_response'] = '<p>Outside</p><main><p>Article</p><span class="advertisement">Advert</span></main>';
+	$out = do_shortcode( $example[1] );
+	rcs_assert( str_contains( $out, 'Article' ) && ! str_contains( $out, 'Outside' ) && ! str_contains( $out, 'Advert' ), 'Listing example did not isolate the article' );
 } );
 rcs_case( 'remote scripts and event handlers are removed', function () {
 	$GLOBALS['rcs_response'] = '<p>Keep</p><script>alert(1)</script><img src="x" onerror="alert(1)"><a href="javascript:alert(1)">link</a>';

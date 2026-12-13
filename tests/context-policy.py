@@ -71,6 +71,19 @@ class Policy(unittest.TestCase):
         self.assertEqual(['AGENTS.md -> missing test.php', 'unlinked: .cursor/rules/a.mdc'],
                          check_links(set(docs), docs))
 
+    def test_packaged_links_to_executable_examples(self):
+        docs = {'AGENTS.md': '', 'README.md': '[install](readme.txt)',
+                'readme.txt': '[example](https://github.com/0xdoublesharp/remote-content-shortcode/blob/main/tests/example.php)'}
+        self.assertEqual(['readme.txt -> missing tests/example.php'], check_links(set(docs), docs))
+        self.assertEqual([], check_links(set(docs) | {'tests/example.php'}, docs))
+
+    def test_guidance(self):
+        files = tracked()
+        docs = {name: (ROOT / name).read_text() for name in files if is_doc(name)}
+        self.assertEqual([], check_links(files, {**docs, 'readme.txt': (ROOT / 'readme.txt').read_text()}))
+        self.assertLessEqual(len(docs['AGENTS.md'].encode()), 900)
+        self.assertLessEqual(sum(len(s.encode()) for s in docs.values()), 8192)
+
 
 if __name__ == '__main__':
     unittest.main()
