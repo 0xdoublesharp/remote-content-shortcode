@@ -14,6 +14,7 @@ STATE = ROOT / '.local-wordpress'
 SCRATCH = Path('/Volumes/Scratch/remote-content-shortcode/tmp/wordpress-local')
 URL = 'http://localhost:8088'
 COMPOSE = ['docker', 'compose', '-f', str(Path(__file__).with_name('compose.yaml'))]
+SMOKE = ('up', 'install-free', 'seed', 'check')
 
 
 def run(args, **kwargs):
@@ -68,10 +69,15 @@ def package_free():
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', choices=['up', 'stop', 'status', 'wp', 'install-free', 'install-pro', 'seed', 'check', 'activate'])
+    parser = argparse.ArgumentParser(description=__doc__, epilog='smoke runs ' + ' → '.join(SMOKE)
+                                     + ' on the persistent lab and makes live HTTPS requests.')
+    parser.add_argument('command', choices=['smoke', 'up', 'stop', 'status', 'wp', 'install-free', 'install-pro', 'seed', 'check', 'activate'])
     parser.add_argument('args', nargs=argparse.REMAINDER)
     args = parser.parse_args()
+    if args.command == 'smoke':
+        for command in SMOKE:
+            run([sys.executable, '-B', __file__, command])
+        return
     initialize()
     if args.command == 'up':
         compose('up', '-d', '--wait', '--wait-timeout', '180', 'database', 'wordpress')

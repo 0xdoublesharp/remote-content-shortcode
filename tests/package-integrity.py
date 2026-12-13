@@ -7,11 +7,15 @@ import stat
 import tempfile
 import unittest
 import zipfile
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('verify_package', ROOT / 'tools/verify-package.py')
 verifier = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(verifier)
+lab_spec = importlib.util.spec_from_file_location('lab', ROOT / 'tools/wordpress/site.py')
+lab = importlib.util.module_from_spec(lab_spec)
+lab_spec.loader.exec_module(lab)
 
 
 class PackageIntegrity(unittest.TestCase):
@@ -39,6 +43,17 @@ class PackageIntegrity(unittest.TestCase):
     def test_matching_source(self):
         self.build()
         verifier.verify(self.archive, ROOT)
+
+    def test_wordpress_lab_installs_the_same_files_as_the_release(self):
+        with patch.object(lab, 'SCRATCH', Path(self.work.name)):
+            package = lab.package_free()
+            verifier.verify(lab.SCRATCH / Path(package).name, ROOT)
+
+    def test_lab_smoke_orders_install_before_seed_and_leaves_pro_alone(self):
+        with patch.object(lab, 'initialize'), patch.object(lab, 'run') as run, \
+                patch('sys.argv', ['site.py', 'smoke']):
+            lab.main()
+        self.assertEqual(['up', 'install-free', 'seed', 'check'], [c.args[0][-1] for c in run.call_args_list])
 
     def test_changed_bytes_are_rejected(self):
         self.entries['remote-content-shortcode/remote-content-shortcode.php'] = b'substituted'

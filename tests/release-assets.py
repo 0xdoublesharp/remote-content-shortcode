@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -17,6 +18,15 @@ if not BASE.is_dir():
 
 
 class DirectoryListing(unittest.TestCase):
+    def test_every_directory_screenshot_has_one_caption(self):
+        readme = (ROOT / 'readme.txt').read_text()
+        section = readme.split('== Screenshots ==', 1)[1].split('\n== ', 1)[0]
+        captions = re.findall(r'^(\d+)\.\s+\S', section, re.MULTILINE)
+        self.assertTrue(captions)
+        self.assertEqual(captions, [str(i + 1) for i in range(len(captions))])
+        assets = (ROOT / '.wordpress-org').glob('screenshot-*')
+        self.assertEqual({f'screenshot-{i}.png' for i in captions}, {p.name for p in assets})
+
     def test_plugin_check_keeps_the_complete_description(self):
         readme = (ROOT / 'readme.txt').read_text()
         description = readme.split('== Description ==', 1)[1].split('\n== ', 1)[0]

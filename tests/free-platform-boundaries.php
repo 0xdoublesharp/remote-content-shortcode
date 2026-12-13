@@ -202,14 +202,14 @@ $tests['fetch API validates bodies filters and explicit filter bypass'] = static
 		rcs_fp_assert( array() === $requests, 'Malformed fetch input reached HTTP.' );
 		$url_filter = static fn() => 'file:///private-file'; $body_filter = static fn() => 'replaced-body';
 		add_filter( 'remote_content_shortcode_url', $url_filter ); add_filter( 'remote_content_shortcode_postfields', $body_filter );
-		try { $response = $plugin->fetch_source( array( 'url' => 'https://source.rcs.test/', 'method' => 'POST', 'body' => 'explicit-json={"x":1}' ), null, false ); }
+		try { $response = $plugin->fetch_source( array( 'url' => 'https://source.rcs.test/', 'method' => 'POST', 'body' => 'explicit-json={"x":1}' ), content_filters: false ); }
 		finally { remove_filter( 'remote_content_shortcode_url', $url_filter ); remove_filter( 'remote_content_shortcode_postfields', $body_filter ); }
 		rcs_fp_assert( is_array( $response ) && 'explicit-json={"x":1}' === $requests[0][1]['body'] && str_contains( $response['body'], 'unsafe()' ), 'Filter bypass altered transport bytes or pre-rendered JSON.' );
 		$bad_credentials = static fn() => false; add_filter( 'remote_content_shortcode_credentials', $bad_credentials, 90 );
 		try { rcs_fp_error( $plugin->fetch_source( array( 'url' => 'https://source.rcs.test/', 'userpwd' => 'unknown' ) ), 'unconfigured_credentials' ); } finally { remove_filter( 'remote_content_shortcode_credentials', $bad_credentials, 90 ); }
 		$connection = rcs_fp_fixture(); $connection['origin'] = 'https://source.rcs.test'; $connection['path'] = '/';
 		rcs_fp_assert( 'platform-fixture' === Remote_Content_Shortcode_Connections::save( $connection ), 'Could not save fetch API credential fixture.' );
-		$response = $plugin->fetch_source( array( 'url' => 'https://source.rcs.test/', 'userpwd' => 'platform-fixture' ), null, false );
+		$response = $plugin->fetch_source( array( 'url' => 'https://source.rcs.test/', 'userpwd' => 'platform-fixture' ), content_filters: false );
 		$authenticated = end( $requests );
 		rcs_fp_assert( is_array( $response ) && array( 'Authorization' => 'Bearer platform-fixture-secret' ) === $authenticated[1]['headers'] && 0 === $authenticated[1]['redirection'], 'Successful add-on fetch did not attach its scoped credential.' );
 	} finally { remove_filter( 'pre_http_request', $http, 10 ); }
