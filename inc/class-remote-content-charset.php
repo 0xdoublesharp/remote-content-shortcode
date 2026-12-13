@@ -15,7 +15,8 @@ class Remote_Content_Shortcode_Charset {
 		// Text that already is UTF-8 (without NUL bytes that could be BOM-less UTF-16) stays as it is.
 		if ( ! str_contains( $body, "\0" ) && preg_match( '//u', $body ) ) { return $body; }
 		$header_label = '/charset\s*=\s*["\']?\s*([a-z0-9_-]{1,40})/i';
-		$body_label   = '/<(?:meta|\?xml)\b[^>]{0,200}\b(?:charset|encoding)\s*=\s*["\']?\s*([a-z0-9_-]{1,40})/i';
+		// A commented-out declaration is not the document's encoding. Skip it even if the comment crosses the scan limit.
+		$body_label   = '/<!--.*?(?:-->|\z)(*SKIP)(*F)|<(?:meta|\?xml)\b[^>]{0,200}\b(?:charset|encoding)\s*=\s*["\']?\s*([a-z0-9_-]{1,40})/is';
 		if ( preg_match( $header_label, is_string( $content_type ) ? $content_type : '', $match ) || preg_match( $body_label, substr( $body, 0, 1024 ), $match ) ) {
 			$label = strtr( strtolower( $match[1] ), '_', '-' );
 			if ( in_array( $label, array( 'utf-8', 'utf8' ), true ) ) { return self::scrub( $body ); }

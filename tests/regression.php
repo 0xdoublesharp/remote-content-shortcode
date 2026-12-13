@@ -425,6 +425,7 @@ rcs_case( 'text in other encodings reaches every mode as UTF-8', function () {
 		'UTF-16BE without BOM' => array( 'text/html; charset=utf-16be', iconv( 'UTF-8', 'UTF-16BE', $page( 'Town' ) ), 'Town' ),
 		'Cyrillic' => array( 'text/html; charset=windows-1251', $page( iconv( 'UTF-8', 'CP1251', 'Привет' ) ), 'Привет' ),
 		'Cyrillic after charset comment' => array( 'text/html', '<!-- charset=utf-8 -->' . $page( iconv( 'UTF-8', 'CP1251', 'Привет' ), '<meta charset="windows-1251">' ), 'Привет' ),
+		'disabled meta tag' => array( 'text/html', $page( iconv( 'UTF-8', 'CP1251', 'Привет' ), "<!-- old setting\n<meta charset=utf-8> --><meta charset=windows-1251>" ), 'Привет' ),
 		'Polish' => array( 'application/xhtml+xml', $page( iconv( 'UTF-8', 'ISO-8859-2', 'Łódź' ), '<?xml version="1.0" encoding="iso-8859-2"?>' ), 'Łódź' ),
 		'Central European with an invalid byte' => array( 'text/html; charset=windows-1250', $page( iconv( 'UTF-8', 'CP1250', 'Łódź' ) . "\x81" ), 'Łódź' ),
 		'non-string content type header' => array( array( 'text/html; charset=windows-1252' ), $page( $latin ), $text ),
@@ -454,6 +455,12 @@ rcs_case( 'only text is converted, it stays within the size limit, and it can be
 	$GLOBALS['rcs_requests'] = array();
 	$GLOBALS['rcs_response'] = rcs_typed_response( 'text/html; charset=windows-1252', "<p>Caf\xE9</p>" );
 	rcs_assert( '<p>Café</p>' === rcs_render( array( 'cache' => 'true' ) ) && '<p>Café</p>' === rcs_render( array( 'cache' => 'true' ) ) && 1 === count( $GLOBALS['rcs_requests'] ), 'the converted response was not cached' );
+} );
+rcs_case( 'rewriting a full page keeps the body without the source title', function () {
+	$GLOBALS['rcs_response'] = '<!doctype html><html><head><title>Page title</title></head><body><a href="article">Read more</a></body></html>';
+	$atts = array( 'rewrite_urls' => 'true' );
+	rcs_assert( '<a href="https://example.com/article">Read more</a>' === trim( rcs_render( $atts ) ), 'rewriting included metadata or lost the link' );
+	rcs_assert( 'Read more' === rcs_render( $atts + array( 'strip_tags' => 'true' ) ), 'plain text included the source title' );
 } );
 rcs_case( 'code, comments and the document head are not shown as text', function () {
 	$GLOBALS['rcs_response'] = "<html><HEAD><title>Title</title><style>a>b{color:red}</style></HEAD><body><!-- old <b>promo</b>\n--><script type=\"application/ld+json\">{\"a\":\"</p>\"}</script><p>Text</p><template><p>Later</p></template><noscript>Kept</noscript><!--[if lt IE 9]><p>Upgrade</p><![endif]--><!----><script>track('a>b')</script ></body></html>";

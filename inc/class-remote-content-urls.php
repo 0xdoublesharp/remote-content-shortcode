@@ -14,7 +14,9 @@ class Remote_Content_Shortcode_URLs {
 		try {
 			$document = new DOMDocument( '1.0', 'UTF-8' );
 			libxml_clear_errors();
-			if ( ! $document->loadHTML( '<?xml encoding="UTF-8"><html><body>' . $html . '</body></html>', self::OPTIONS ) ) { return new WP_Error( 'invalid_html' ); }
+			// Wrapping an entire document in a second body moves its title into the visible fragment.
+			$markup = preg_match( '~<(?:html|head|body)(?=[\s/>])~i', $html ) ? $html : '<html><body>' . $html . '</body></html>';
+			if ( ! $document->loadHTML( '<?xml encoding="UTF-8">' . $markup, self::OPTIONS ) ) { return new WP_Error( 'invalid_html' ); }
 			// libxml can report success after truncating an excessively deep document.
 			foreach ( libxml_get_errors() as $error ) { if ( LIBXML_ERR_FATAL === $error->level ) { return new WP_Error( 'invalid_html' ); } }
 			$elements = $document->getElementsByTagName( '*' );
