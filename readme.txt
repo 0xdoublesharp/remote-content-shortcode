@@ -47,15 +47,7 @@ Attributes:
 
 Boolean attributes (`cache`, `rewrite_urls`, `htmlentities`, `strip_tags`) accept `true`/`false`, `yes`/`no`, `on`/`off`, and `1`/`0` (case-insensitive); unclear values keep the default. Invalid numeric values for `timeout`, `cache_ttl`, and `stale_ttl` fall back to their defaults, and out-of-range values are clamped. Leading and trailing whitespace is trimmed from `url` and `userpwd`.
 
-= Block editor and diagnostics =
-
-Insert the Remote content block, enter the source URL and an optional CSS selector, and choose Show content. Nothing is fetched while you type. The block settings cover the removal rule, fallback, URL rewriting, and cache options. The block can forward named query parameters (`params`), apply regular expression replacements (`find`, `replace`), display escaped source (`htmlentities`), and return plain text (`strip_tags`). For a source that needs credentials, enter the alias of a saved connection in the block settings. The block imports with GET. Use the shortcode for POST requests. Editor previews can fetch the source, use the same security restrictions as frontend rendering, and show specific failure reasons directly (including a notice above fallback content when the source failed).
-
-Administrators can open Tools > Remote content > Builder and select Test content to get a sanitized preview and a shortcode together, then use Copy shortcode. Generate shortcode creates the code without fetching the source. Entered settings remain filled after submission. Diagnostics show HTTP status, cache status, selector match count, elapsed time, and sanitized HTML source. Administrator tests bypass caching and show a disabled cache status. Raw request error messages, credential values, and destination URLs are excluded from diagnostic output. The five-second test timeout includes DNS resolution. The generated shortcode contains the public settings entered for copying. Keep secrets out of URLs, attributes, and POST bodies.
-
-The Connections tab manages encrypted credential aliases and trusted image and media origins. The Cache tab shows how many responses are saved, their size, and the limits, and can clear an exact source URL, including its query string, or all of this plugin's cache entries. Other WordPress caches are unaffected. Use the actual URL after any shortcode URL filter and forwarded parameters.
-
-The Usage tab scans public post types, including custom post types, as well as synced patterns and block templates. It lists items containing the shortcode or block, 20 at a time, without fetching sources or displaying post content. Help explains each step and shortcode attribute, and has an environment summary to copy without source URLs, credential names, or content. Every tab is administrator-only.
+For a preview and a copyable shortcode, open **Tools > Remote content > Builder** and choose **Test content**. See the FAQ for block editor instructions and diagnostics.
 
 = Free and Pro =
 
@@ -141,6 +133,22 @@ Final output always passes through WordPress HTML sanitization. The SyntaxHighli
 4. Add a shortcode with a full URL, for example `[remote_content url="https://example.com/"]`.
 
 == Frequently Asked Questions ==
+
+= How do I preview an import in the block editor? =
+
+Insert the Remote content block, enter the source URL and an optional CSS selector, and choose Show content. Nothing is fetched while you type. The block settings cover the removal rule, fallback, URL rewriting, and cache options. The block can forward named query parameters (`params`), apply regular expression replacements (`find`, `replace`), display escaped source (`htmlentities`), and return plain text (`strip_tags`). For a source that needs credentials, enter the alias of a saved connection in the block settings. The block imports with GET. Use the shortcode for POST requests. Editor previews can fetch the source, use the same security restrictions as frontend rendering, and show specific failure reasons directly (including a notice above fallback content when the source failed).
+
+= Can I test the shortcode before publishing? =
+
+Administrators can open Tools > Remote content > Builder and select Test content to get a sanitized preview and a shortcode together, then use Copy shortcode. Generate shortcode creates the code without fetching the source. Entered settings remain filled after submission. Diagnostics show HTTP status, cache status, selector match count, elapsed time, and sanitized HTML source. Administrator tests bypass caching and show a disabled cache status. Raw request error messages, credential values, and destination URLs are excluded from diagnostic output. The five-second test timeout includes DNS resolution. The generated shortcode contains the public settings entered for copying. Keep secrets out of URLs, attributes, and POST bodies.
+
+= Where can I manage connections and clear cached imports? =
+
+The Connections tab manages encrypted credential aliases and trusted image and media origins. The Cache tab shows how many responses are saved, their size, and the limits, and can clear an exact source URL, including its query string, or all of this plugin's cache entries. Other WordPress caches are unaffected. Use the actual URL after any shortcode URL filter and forwarded parameters.
+
+= How do I find the posts using this plugin? =
+
+The Usage tab scans public post types, including custom post types, as well as synced patterns and block templates. It lists items containing the shortcode or block, 20 at a time, without fetching sources or displaying post content. Help explains each step and shortcode attribute, and has an environment summary to copy without source URLs, credential names, or content. Every tab is administrator-only.
 
 = Why is my shortcode empty? =
 

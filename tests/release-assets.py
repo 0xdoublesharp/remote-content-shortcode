@@ -16,6 +16,14 @@ if not BASE.is_dir():
     raise SystemExit('Scratch or GitHub RUNNER_TEMP must exist for release tests.')
 
 
+class DirectoryListing(unittest.TestCase):
+    def test_plugin_check_keeps_the_complete_description(self):
+        readme = (ROOT / 'readme.txt').read_text()
+        description = readme.split('== Description ==', 1)[1].split('\n== ', 1)[0]
+        # Plugin Check counts whitespace-delimited words for sections.
+        self.assertLessEqual(len(description.split()), 2500)
+
+
 class ReleaseAssets(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='release-assets-', dir=BASE)
