@@ -135,6 +135,16 @@ class CoverageRunnerTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     NAMESPACE['read_profile'](path)
 
+    def test_inventory_excludes_the_local_wordpress_lab_but_includes_new_runtime_files(self):
+        runtime = ['blocks/editor.asset.php', 'inc/new.php', 'plugin.php', 'uninstall.php']
+        for name in runtime + ['.local-wordpress/wordpress/wp-load.php', 'tools/script.php',
+                               'inc/vendor/library.php', 'tests/fixture.php', 'inc/editor.js']:
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+        (self.root / 'link.php').symlink_to(self.root / 'plugin.php')
+        self.assertEqual(NAMESPACE['production_files'](self.root), runtime)
+
     def test_default_configuration_preserves_free_source_and_profile_policy(self):
         preamble = []
         for node in TREE.body:

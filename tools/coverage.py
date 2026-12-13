@@ -16,6 +16,21 @@ sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def production_files(root):
+    """Collect first-party PHP without walking the checkout's local WordPress installation."""
+    excluded = {'tests', 'tools', '.git', '.svn', 'vendor'}
+    files = []
+    for directory, children, names in os.walk(root):
+        relative = Path(directory).relative_to(root)
+        children[:] = [name for name in children if name not in excluded
+                       and relative / name != Path('.local-wordpress')]
+        for name in names:
+            path = Path(directory) / name
+            if name.endswith('.php') and not path.is_symlink() and path.is_file():
+                files.append((relative / name).as_posix())
+    return sorted(files)
+
+
 def read_profile(path):
     """Validate the exact declared collection policy before creating build outputs."""
     spec = importlib.util.spec_from_file_location('coverage_export', ROOT / 'tools/coverage-export.py')
@@ -111,11 +126,7 @@ try:
     shutil.copy2(ROOT / 'tests/coverage.Dockerfile', WORK / 'Dockerfile')
     shutil.copy2(ROOT / 'tests/coverage-vld.patch', WORK / 'coverage-vld.patch')
     logged(['docker', 'build', '--tag', IMAGE, str(WORK)], 'build', 180)
-    excluded = {'tests', 'tools', '.git', '.svn', 'vendor'}
-    files = sorted(path.relative_to(TARGET).as_posix() for path in TARGET.rglob('*.php')
-                   if path.is_file() and not path.is_symlink()
-                   and not excluded.intersection(path.relative_to(TARGET).parts)
-                   and not path.relative_to(TARGET).as_posix().startswith('inc/vendor/'))
+    files = production_files(TARGET)
     if not files:
         raise RuntimeError('No first-party PHP files found.')
     (WORK / 'files.json').write_text(json.dumps(files, indent=2) + '\n')
