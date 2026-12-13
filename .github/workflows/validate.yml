@@ -19,6 +19,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Check tracked paths and documentation links
+        run: python3 -B tests/context-policy.py
+      - name: Check named PHP extension flags
+        run: git ls-files -z -- '*.php' ':!inc/vendor/**' | xargs -0 php tests/extension-flags.php
       - name: Run bounded coverage checks
         run: python3 tools/coverage.py
       - name: Upload coverage reports

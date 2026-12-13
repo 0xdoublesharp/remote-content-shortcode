@@ -3,6 +3,7 @@
 /.github export-ignore
 /.gitignore export-ignore
 /.gitattributes export-ignore
+/AGENTS.md export-ignore
 /README.md export-ignore
 /.wordpress-org export-ignore
 /branding export-ignore
