@@ -14,7 +14,7 @@ jobs:
   coverage:
     name: PHP coverage
     runs-on: ubuntu-latest
-    timeout-minutes: 6
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -60,6 +60,7 @@ jobs:
         run: |
           node --check inc/admin.js
           node --check inc/admin-workspace.js
+          node --check blocks/remote-content/editor.js
           node tests/admin-copy.cjs
           node --test tests/editor-previews.cjs
       - name: Run bounded Docker checks

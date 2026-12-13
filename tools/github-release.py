@@ -34,7 +34,7 @@ if not match:
     parser.error('No changelog entry exists for this version.')
 notes = directory / 'release-notes.md'
 notes.write_text(
-    f'Download **{archive.name}** and upload it through WordPress Plugins > Add New > Upload Plugin. '
+    f'Download **{archive.name}** and upload it through WordPress Plugins > Add Plugin (Add New Plugin in older versions) > Upload Plugin. '
     'The matching `.sha256` file verifies the download.\n\n'
     'WordPress.org directory availability and update distribution depend on WordPress review and release confirmation.\n\n'
     'See [upgrading from 1.x](https://github.com/0xdoublesharp/remote-content-shortcode/blob/' + args.tag + '/docs/upgrading.md) '
