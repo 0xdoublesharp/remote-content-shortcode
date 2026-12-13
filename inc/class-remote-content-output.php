@@ -4,6 +4,8 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
 class Remote_Content_Shortcode_Output {
 	const ORIGINS_OPTION = 'rcs_resource_origins_v1';
 	const MAX_ORIGINS = 16;
+	/** Remote content never controls these. */
+	private const ATTRIBUTES = array( 'style' => true, 'class' => true, 'id' => true, 'srcset' => true, 'background' => true, 'ping' => true );
 
 	public static function normalize_origin( $origin ) {
 		if ( ! is_string( $origin ) ) { return false; }
@@ -73,18 +75,63 @@ class Remote_Content_Shortcode_Output {
 		return 'https://' . $host . ( 443 === $port ? '' : ':' . $port );
 	}
 
+	/** Drop what a browser never shows as text. KSES removes these tags but would print their contents. */
+	private static function visible( $html ) {
+		$lower = strtolower( $html );
+		$output = ''; $position = 0; $names = 'script|style|template|head';
+		while ( preg_match( '~<(?:!--|(' . $names . ')(?=[\s/>]))~', $lower, $match, PREG_OFFSET_CAPTURE, $position ) ) {
+			$start = $match[0][1]; $name = $match[1][0] ?? '';
+			if ( 'template' === $name ) {
+				$depth = 1; $scan = $start + 9;
+				while ( $depth > 0 && preg_match( '~<(/?)template(?=[\s/>])[^>]*>~', $lower, $end, PREG_OFFSET_CAPTURE, $scan ) ) {
+					$depth += '' === $end[1][0] ? 1 : -1;
+					$scan = $end[0][1] + strlen( $end[0][0] );
+				}
+				$closed = 0 === $depth;
+			} else {
+				$closed = preg_match( '' === $name ? '~-->~' : '~</' . $name . '(?=[\s/>])[^>]*>~', $lower, $end, PREG_OFFSET_CAPTURE, $start + 2 );
+			}
+			if ( ! $closed && 'head' === $name ) { $names = 'script|style|template'; continue; } // Its end tag is optional.
+			$output .= substr( $html, $position, $start - $position );
+			if ( ! $closed ) { return $output; }
+			$position = $end[0][1] + strlen( $end[0][0] );
+		}
+		return $output . substr( $html, $position );
+	}
+
+	/** Plain text. Elements that start a new line keep their words apart. */
+	public static function text( $html ) {
+		return wp_strip_all_tags( preg_replace( '~<(?=/?(?:address|article|aside|blockquote|br|dd|div|dl|dt|fieldset|figcaption|figure|footer|form|h[1-6]|header|hr|li|main|nav|ol|option|p|pre|section|table|td|th|tr|ul)[\s/>])~i', "\n<", self::visible( $html ) ) );
+	}
+
+	/** Sanitize, drop any remaining HTML comments, and encode '[' so a later do_shortcode() or do_blocks() cannot run imported text. */
+	public static function finish( $html ) {
+		$html = wp_kses_post( $html );
+		if ( str_contains( $html, '<!--' ) ) {
+			$html = wp_kses_post( str_replace( '<!--', '&lt;!--', preg_replace( '/<!--[^-]*+(?:-(?!->)[^-]*+)*+-->/', '', $html ) ) );
+		}
+		return str_replace( '[', '&#091;', $html );
+	}
+
 	public static function sanitize( $html, $base ) {
 		if ( ! is_string( $html ) ) { return new WP_Error( 'invalid_output' ); }
 		if ( strlen( $html ) > 1048576 ) { return new WP_Error( 'output_too_large' ); }
-		// KSES first: the processor sees only post-safe tags and normalized attributes.
-		$html = wp_kses_post( $html );
+		// KSES first: the processor sees only post-safe tags and normalized attributes. Removing attributes
+		// here is several times faster than one processor edit each. The extra schemes stay recognizable
+		// until the loop below removes them; KSES would cut the scheme and leave a broken relative address.
+		$allowed = array_map( static fn( $attributes ) => is_array( $attributes ) ? array_diff_key( $attributes, self::ATTRIBUTES ) : $attributes, wp_kses_allowed_html( 'post' ) );
+		$html = wp_kses( self::visible( $html ), $allowed, array_merge( wp_allowed_protocols(), array( 'data', 'blob', 'javascript' ) ) );
 		$processor = new WP_HTML_Tag_Processor( $html );
 		$filtered_origins = apply_filters( 'remote_content_shortcode_resource_origins', array(), $base );
 		$origins = self::valid_origins( $filtered_origins, self::stored_origins() );
 		$resources = 0; $tags = 0;
 		while ( $processor->next_tag() ) {
 			if ( ++$tags > 20000 ) { return new WP_Error( 'html_too_complex' ); }
-			foreach ( array( 'style', 'class', 'id', 'srcset', 'background', 'ping' ) as $attribute ) { $processor->remove_attribute( $attribute ); }
+			foreach ( $processor->get_attribute_names_with_prefix( 'data-wp-' ) as $attribute ) {
+				$processor->remove_attribute( $attribute );
+			}
+			$link = $processor->get_attribute( 'href' );
+			if ( is_string( $link ) && preg_match( '/^\s*(?:data|blob|javascript):/i', $link ) ) { $processor->remove_attribute( 'href' ); }
 			foreach ( array( 'src', 'poster' ) as $attribute ) {
 				$value = $processor->get_attribute( $attribute );
 				if ( null === $value ) { continue; }
@@ -93,10 +140,11 @@ class Remote_Content_Shortcode_Output {
 				else { $processor->set_attribute( $attribute, $url ); }
 			}
 		}
-		$html = $processor->get_updated_html();
-		return strlen( $html ) <= 1048576 ? wp_kses_post( $html ) : new WP_Error( 'output_too_large' );
+		$html = self::finish( $processor->get_updated_html() );
+		return strlen( $html ) <= 1048576 ? $html : new WP_Error( 'output_too_large' );
 	}
 	private static function resource( $value, $base, $origins ) {
+		$value = str_replace( ' ', '%20', trim( $value ) );
 		if ( ! $origins || strlen( $value ) > 8192 || preg_match( '/[\x00-\x20\x7f\\\\]/', $value ) ) { return false; }
 		try { $resolved = WpOrg\Requests\Iri::absolutize( $base, $value ); $url = $resolved ? (string) $resolved->uri : ''; }
 		catch ( Throwable $error ) { return false; }

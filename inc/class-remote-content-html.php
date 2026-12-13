@@ -21,6 +21,9 @@ spl_autoload_register( static function ( $class ) {
 
 /** Transform HTML without loading external resources or evaluating PHP. */
 class Remote_Content_Shortcode_HTML {
+	/** The last option is libxml's HTML_PARSE_IGNORE_ENC: the text is UTF-8 by now, whatever its own meta element says. */
+	private const OPTIONS = LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING | 2097152;
+
 	public static function transform( $html, $selector, $remove, &$selection = null ) {
 		$selection = array( 'matches' => null );
 		if ( str_starts_with( $html, "\xEF\xBB\xBF" ) ) {
@@ -33,7 +36,7 @@ class Remote_Content_Shortcode_HTML {
 		try {
 			$document = new DOMDocument( '1.0', 'UTF-8' );
 			// Force UTF-8 without allowing remote declarations to choose an executable parser mode.
-			$document->loadHTML( '<?xml encoding="UTF-8">' . $html, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING );
+			$document->loadHTML( '<?xml encoding="UTF-8">' . $html, self::OPTIONS );
 			// Budget the document before any potentially expensive selector XPath is evaluated.
 			$node = $document->documentElement;
 			$level = 1;
@@ -116,17 +119,15 @@ class Remote_Content_Shortcode_HTML {
 					if ( strlen( $output ) + strlen( $fragment ) > 1048576 ) {
 						return new WP_Error( 'output_too_large' );
 					}
-					$output .= $fragment;
+					$output .= ( '' === $output ? '' : "\n" ) . $fragment;
 				}
 				return $output;
 			}
-			// Drop our encoding processing instruction from whole-document output.
-			foreach ( iterator_to_array( $document->childNodes ) as $node ) {
-				if ( XML_PI_NODE === $node->nodeType ) {
-					$document->removeChild( $node );
-				}
+			// Saving the document at once would write every non-ASCII character as an entity.
+			$output = '';
+			foreach ( $document->childNodes as $node ) {
+				if ( XML_PI_NODE !== $node->nodeType ) { $output .= $document->saveHTML( $node ); }
 			}
-			$output = $document->saveHTML();
 			return strlen( $output ) > 1048576 ? new WP_Error( 'output_too_large' ) : $output;
 		} catch ( Throwable $error ) {
 			return new WP_Error( 'invalid_selector' );

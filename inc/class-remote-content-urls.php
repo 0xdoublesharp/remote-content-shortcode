@@ -2,6 +2,9 @@
 /** Bounded fragment URL rewriting; callers must still apply KSES. @package RemoteContentShortcode */
 if ( ! defined( 'ABSPATH' ) ) { exit; }
 class Remote_Content_Shortcode_URLs {
+	/** The last option is libxml's HTML_PARSE_IGNORE_ENC: the text is UTF-8 by now, whatever its own meta element says. */
+	private const OPTIONS = LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING | 2097152;
+
 	public static function rewrite( $html, $effective_url ) {
 		if ( ! is_string( $html ) || strlen( $html ) > 1048576 || substr_count( $html, '<' ) > 20000 ) { return new WP_Error( 'html_too_complex' ); }
 		if ( ! is_string( $effective_url ) || strlen( $effective_url ) > 8192 || ! self::http_url( $effective_url ) ) { return new WP_Error( 'invalid_url_base' ); }
@@ -11,7 +14,7 @@ class Remote_Content_Shortcode_URLs {
 		try {
 			$document = new DOMDocument( '1.0', 'UTF-8' );
 			libxml_clear_errors();
-			if ( ! $document->loadHTML( '<?xml encoding="UTF-8"><html><body>' . $html . '</body></html>', LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING ) ) { return new WP_Error( 'invalid_html' ); }
+			if ( ! $document->loadHTML( '<?xml encoding="UTF-8"><html><body>' . $html . '</body></html>', self::OPTIONS ) ) { return new WP_Error( 'invalid_html' ); }
 			// libxml can report success after truncating an excessively deep document.
 			foreach ( libxml_get_errors() as $error ) { if ( LIBXML_ERR_FATAL === $error->level ) { return new WP_Error( 'invalid_html' ); } }
 			$elements = $document->getElementsByTagName( '*' );
@@ -48,7 +51,7 @@ class Remote_Content_Shortcode_URLs {
 		return $parts && in_array( strtolower( $parts['scheme'] ?? '' ), array( 'http', 'https' ), true ) && ! empty( $parts['host'] ) && ! isset( $parts['user'] ) && ! isset( $parts['pass'] ) && ! preg_match( '/[\x00-\x20\x7f\\\\]/', $url );
 	}
 	private static function resolve( $value, $base, $allow_contact = false ) {
-		$value = trim( $value );
+		$value = str_replace( ' ', '%20', trim( $value ) );
 		if ( '' === $value || strlen( $value ) > 8192 || preg_match( '/[\x00-\x20\x7f\\\\]/', $value ) ) { return null; }
 		if ( '#' === $value[0] ) { return $value; }
 		if ( $allow_contact && preg_match( '/^(?:mailto|tel):/i', $value ) ) { return $value; }
