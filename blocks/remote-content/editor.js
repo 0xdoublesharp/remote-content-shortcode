@@ -61,6 +61,8 @@
                             if (signal && signal.aborted) { return; }
                             response = await next(request);
                         }
+                        // The underlying request may finish after its preview has been replaced.
+                        if (signal && signal.aborted) { return; }
                         if (response && response.rcs_message && !response.rendered) { throw new Error(response.rcs_message); }
                         if (response && response.rcs_message && response.rendered && wp.a11y && wp.a11y.speak) {
                             wp.a11y.speak(__('This is your fallback content.', 'remote-content-shortcode') + ' ' + response.rcs_message, 'polite');

@@ -88,6 +88,20 @@ test('a failed import is explained and its fallback still appears', async () => 
     assert.deepEqual(spoken, [['This is your fallback content. ' + message, 'polite']]);
 });
 
+test('a cancelled preview cannot announce a stale fallback after the replacement starts', async () => {
+    const spoken = [];
+    const run = middleware(spoken);
+    const controller = new AbortController();
+    let finish;
+    const old = run(preview('https://example.org', 'old', controller.signal), () => new Promise(resolve => { finish = resolve; }));
+    controller.abort();
+    await assert.rejects(old, { name: 'AbortError' });
+    const current = run(preview('https://example.org', 'new'), async () => ({ rendered: 'Current' }));
+    finish({ rendered: 'Old fallback', rcs_message: 'No match.' });
+    assert.equal((await current).rendered, 'Current');
+    assert.deepEqual(spoken, []);
+});
+
 test('a source that is being fetched elsewhere is tried again, but not for ever', async () => {
     const run = middleware();
     const busy = { rendered: '', rcs_code: 'request_busy', rcs_message: 'Already in progress.' };
