@@ -17,6 +17,21 @@ try {
 	$before = count( $requests );
 	$html = $plugin->render_fetched( $response, array( 'selector' => 'main', 'remove' => 'script', 'rewrite_urls' => 'true' ) );
 	ea_assert( str_contains( $html, 'https://source.rcs.test/next' ) && ! str_contains( $html, '<script' ) && $before === count( $requests ), 'Snapshot rendering fetched again or skipped the safe transformation pipeline.' );
+	$template = array(
+		'url'  => 'https://source.rcs.test/api',
+		'body' => '<div class="rcs-card" id="card-1" style="color:red" data-wp-interactive="core/image" background="https://evil.example/b"><p style="background:url(https://evil.example/x)">Hi [gallery]</p><img src="https://evil.example/a.png" srcset="https://evil.example/a.png 2x" alt="a"><a href="https://source.rcs.test/go" ping="https://evil.example/p">Go</a><!-- wp:paragraph --><script>bad()</script></div>',
+	);
+	$default_html = $plugin->render_fetched( $template, array() );
+	foreach ( array( 'class=', 'id=', 'style=', 'data-wp-', 'src=', 'srcset=', 'background=', 'ping=', '<script', '<!--', '[gallery]' ) as $stripped ) {
+		ea_assert( ! str_contains( $default_html, $stripped ), 'Default render_fetched retained forbidden markup: ' . $stripped );
+	}
+	$preserved_html = $plugin->render_fetched( $template, array(), true );
+	foreach ( array( 'class="rcs-card"', 'id="card-1"', 'style="color:red"', '&#091;gallery]' ) as $kept ) {
+		ea_assert( str_contains( $preserved_html, $kept ), 'Preserved-markup render_fetched dropped safe template markup: ' . $kept );
+	}
+	foreach ( array( 'evil.example', 'data-wp-', 'src=', 'srcset=', 'background=', 'ping=', '<script', '<!--', '[gallery]' ) as $stripped ) {
+		ea_assert( ! str_contains( $preserved_html, $stripped ), 'Preserved-markup render_fetched leaked unsafe markup: ' . $stripped );
+	}
 	$inject = static fn() => '<img src=x onerror=alert(1)><script>bad()</script><p>filtered</p>';
 	add_filter( 'remote_content_shortcode_return', $inject );
 	try { $html = $plugin->render_fetched( $response, array() ); }

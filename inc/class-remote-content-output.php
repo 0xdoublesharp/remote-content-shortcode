@@ -5,7 +5,9 @@ class Remote_Content_Shortcode_Output {
 	const ORIGINS_OPTION = 'rcs_resource_origins_v1';
 	const MAX_ORIGINS = 16;
 	/** Remote content never controls these. */
-	private const ATTRIBUTES = array( 'style' => true, 'class' => true, 'id' => true, 'srcset' => true, 'background' => true, 'ping' => true );
+	private const NETWORK_ATTRIBUTES = array( 'srcset' => true, 'background' => true, 'ping' => true );
+	/** Remote HTML never controls styling or DOM identifiers; locally authored templates may keep KSES-safe values. */
+	private const STYLE_ATTRIBUTES = array( 'style' => true, 'class' => true, 'id' => true );
 
 	public static function normalize_origin( $origin ) {
 		if ( ! is_string( $origin ) ) { return false; }
@@ -113,13 +115,14 @@ class Remote_Content_Shortcode_Output {
 		return str_replace( '[', '&#091;', $html );
 	}
 
-	public static function sanitize( $html, $base ) {
+	public static function sanitize( $html, $base, $preserve_markup = false ) {
 		if ( ! is_string( $html ) ) { return new WP_Error( 'invalid_output' ); }
 		if ( strlen( $html ) > 1048576 ) { return new WP_Error( 'output_too_large' ); }
 		// KSES first: the processor sees only post-safe tags and normalized attributes. Removing attributes
 		// here is several times faster than one processor edit each. The extra schemes stay recognizable
 		// until the loop below removes them; KSES would cut the scheme and leave a broken relative address.
-		$allowed = array_map( static fn( $attributes ) => is_array( $attributes ) ? array_diff_key( $attributes, self::ATTRIBUTES ) : $attributes, wp_kses_allowed_html( 'post' ) );
+		$stripped = $preserve_markup ? self::NETWORK_ATTRIBUTES : self::NETWORK_ATTRIBUTES + self::STYLE_ATTRIBUTES;
+		$allowed = array_map( static fn( $attributes ) => is_array( $attributes ) ? array_diff_key( $attributes, $stripped ) : $attributes, wp_kses_allowed_html( 'post' ) );
 		$html = wp_kses( self::visible( $html ), $allowed, array_merge( wp_allowed_protocols(), array( 'data', 'blob', 'javascript' ) ) );
 		$processor = new WP_HTML_Tag_Processor( $html );
 		$filtered_origins = apply_filters( 'remote_content_shortcode_resource_origins', array(), $base );
@@ -130,6 +133,8 @@ class Remote_Content_Shortcode_Output {
 			foreach ( $processor->get_attribute_names_with_prefix( 'data-wp-' ) as $attribute ) {
 				$processor->remove_attribute( $attribute );
 			}
+			$style = $processor->get_attribute( 'style' );
+			if ( is_string( $style ) && preg_match( '/(?:\\\\|url\s*\(|image-set\s*\(|@import|position\s*:)/i', $style ) ) { $processor->remove_attribute( 'style' ); }
 			$link = $processor->get_attribute( 'href' );
 			if ( is_string( $link ) && preg_match( '/^\s*(?:data|blob|javascript):/i', $link ) ) { $processor->remove_attribute( 'href' ); }
 			foreach ( array( 'src', 'poster' ) as $attribute ) {

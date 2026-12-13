@@ -203,7 +203,7 @@ if ( ! class_exists( 'RemoteContentShortcode' ) ) {
 		}
 
 		/** Render a previously verified response through the same bounded output pipeline. */
-		public function render_fetched( $response, $attributes ) {
+		public function render_fetched( $response, $attributes, $preserve_markup = false ) {
 			$this->last_result = array( 'ok' => false, 'error_code' => '', 'http_status' => null, 'cache_status' => 'snapshot', 'selector_matches' => null, 'duration_ms' => 0, 'content_type' => '' );
 			if ( ! Remote_Content_Shortcode_Budget::render() ) { return $this->fail( 'render_budget_exceeded' ); }
 			$atts = $this->normalize_attributes( $attributes );
@@ -213,7 +213,7 @@ if ( ! class_exists( 'RemoteContentShortcode' ) ) {
 			$url = $this->canonical_url( $response['url'] );
 			if ( '' === $url ) { return $this->fail( 'invalid_url_base' ); }
 			$response['url'] = $url;
-			$output = $this->transform_response( $response, $atts, $url );
+			$output = $this->transform_response( $response, $atts, $url, (bool) $preserve_markup );
 			return Remote_Content_Shortcode_Budget::output( $output ) ? $output : $this->fail( 'output_too_large' );
 		}
 
@@ -313,7 +313,7 @@ if ( ! class_exists( 'RemoteContentShortcode' ) ) {
 			return $this->transform_response( $response, $atts, $url );
 		}
 
-		private function transform_response( $response, $atts, $url ) {
+		private function transform_response( $response, $atts, $url, $preserve_markup = false ) {
 			$effective_url = $response['url'];
 			if ( 'stale' !== $this->last_result['cache_status'] ) { $this->last_result['http_status'] = $response['status'] ?? 200; }
 			$this->last_result['content_type'] = $this->media_type( $response['content_type'] ?? '' );

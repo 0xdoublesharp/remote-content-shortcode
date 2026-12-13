@@ -176,7 +176,7 @@ Security update. Requires WordPress 6.6 and PHP 8.2 with DOM and cURL. Check imp
 
 = 2.0.0 =
 * Add a Free shortcode builder, encrypted connection manager, cache summary, usage lookup and support summary under Tools > Remote content.
-* Expose protected fetch and snapshot-rendering APIs and administrator tab hooks for separate add-ons, with no Free licensing dependency.
+* Expose protected fetch and snapshot-rendering APIs (including optional safe markup preservation for locally authored add-on templates) and administrator tab hooks for separate add-ons, with no Free licensing dependency.
 * Fix CVE-2023-45652, local file inclusion; CVE-2024-2089, stored cross-site scripting; and CVE-2024-2090, server-side request forgery.
 * Decode entity-encoded fallback attributes consistently, simplify administrator test controls, and add troubleshooting and upgrade guides.
 * Sanitize all rendered remote HTML and fallback content, removing `<script>`, `<style>`, `<template>`, closed `<head>` contents, HTML comments (preventing block-comment execution in templates), and `data-wp-*` WordPress Interactivity attributes, and encoding `[` as `&#091;`.
