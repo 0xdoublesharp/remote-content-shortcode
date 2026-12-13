@@ -24,6 +24,13 @@ try {
 	foreach ( $workers as $worker ) { ac_close( $worker ); } $workers = array();
 	echo "PASS concurrent identical cold requests admit only one outbound fetch\n";
 	Remote_Content_Shortcode_Cache::clear();
+	$first = ac_start( 'coalesce' ); $workers[] = $first; ac_read( $first, 'READY' );
+	$second = ac_start( 'coalesce' ); $workers[] = $second;
+	usleep( 350000 );
+	fwrite( $first[1][0], "release\n" ); ac_read( $first, 'PASS' ); ac_read( $second, 'PASS' );
+	foreach ( $workers as $worker ) { ac_close( $worker ); } $workers = array();
+	echo "PASS concurrent cold requests coalesce onto the first worker's cached result\n";
+	Remote_Content_Shortcode_Cache::clear();
 	foreach ( array( 'a', 'b', 'c' ) as $value ) { $worker = ac_start( $value ); $workers[] = $worker; ac_read( $worker, 'READY' ); }
 	foreach ( $workers as $worker ) { fwrite( $worker[1][0], "release\n" ); }
 	foreach ( $workers as $worker ) { ac_read( $worker, 'PASS' ); ac_close( $worker ); } $workers = array();

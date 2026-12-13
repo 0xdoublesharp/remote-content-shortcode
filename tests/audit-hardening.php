@@ -453,6 +453,43 @@ $cases['output budgets, origin caps, KSES edge tags, and provider credentials fa
 		remove_filter( 'remote_content_shortcode_credential_value', $provider_val );
 	}
 };
+$cases['cold in-flight requests coalesce briefly, skip waiting when stale exists, and bound busy waits'] = static function () use ( $plugin, &$requests ) {
+	$url = 'https://8.8.8.8/coalesce';
+	$args = array( 'method' => 'GET', 'timeout' => 1 );
+	$fetch_key = hash( 'sha256', wp_json_encode( array( $url, $args ) ) );
+	$request = new ReflectionMethod( $plugin, 'request' );
+	$status = new ReflectionProperty( $plugin, 'last_result' );
+	$value = array( 'body' => '<p>Coalesced</p>', 'url' => $url );
+	$lease = Remote_Content_Shortcode_Cache::acquire_fetch( $fetch_key );
+	ah_assert( is_array( $lease ), 'Could not hold the in-flight fetch lease.' );
+	try {
+		$target = '_transient_timeout_rcs_v2_' . hash( 'sha256', 'coalesce-hit' );
+		$polls = 0;
+		$commit = static function ( $sql ) use ( &$polls, $target, $value ) {
+			if ( str_contains( $sql, "'" . $target . "'" ) && 2 === ++$polls ) {
+				Remote_Content_Shortcode_Cache::set( 'coalesce-hit', $value, 60 );
+			}
+			return $sql;
+		};
+		add_filter( 'query', $commit );
+		try {
+			$response = $request->invoke( $plugin, $url, $args, array( 'coalesce-hit', 60, 0 ) );
+		} finally { remove_filter( 'query', $commit ); }
+		ah_assert( $value === $response && 0 === $requests && 'hit' === $status->getValue( $plugin )['cache_status'], 'In-flight cold visitor did not coalesce onto the new cache entry.' );
+
+		Remote_Content_Shortcode_Cache::set( 'coalesce-stale', $value, 1, 60 );
+		$id = 'rcs_v2_' . hash( 'sha256', 'coalesce-stale' );
+		$entry = get_transient( $id );
+		$entry['fresh_until'] = time() - 1;
+		set_transient( $id, $entry, 120 );
+		$started = microtime( true );
+		$stale_busy = $request->invoke( $plugin, $url, $args, array( 'coalesce-stale', 60, 60 ) );
+		ah_assert( is_wp_error( $stale_busy ) && 'request_busy' === $stale_busy->get_error_code() && ( microtime( true ) - $started ) < 0.5, 'Stale-capable request waited instead of serving stale immediately.' );
+
+		$cold_busy = $request->invoke( $plugin, $url, $args, array( 'coalesce-miss', 60, 0 ) );
+		ah_assert( is_wp_error( $cold_busy ) && 'request_busy' === $cold_busy->get_error_code() && 0 === $requests, 'Unfulfilled cold wait did not fail busy.' );
+	} finally { Remote_Content_Shortcode_Cache::release_fetch( $lease ); }
+};
 $failures = 0;
 foreach ( $cases as $name => $case ) {
 	$requests = 0; $body = '<p>Fixture</p>'; $_GET = array();

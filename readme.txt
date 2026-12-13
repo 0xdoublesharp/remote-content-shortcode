@@ -186,7 +186,7 @@ Security update. Requires WordPress 6.6 and PHP 8.2 with DOM and cURL. Check imp
 * Accept identity responses and stream-decompress gzip and deflate within the 1 MiB response ceiling. Reject unsupported encodings, local files, private networks, and proxy routing.
 * Replace obsolete phpQuery with a scoped Symfony CssSelector dependency and native DOM.
 * Fix cache context collisions and query parameter encoding. Do not cache POST or authenticated responses.
-* Add bounded persistent caching without an external cache, targeted invalidation, and opt-in stale content on failed refreshes. Let signed-in page views read the visitors' saved copy without storing or evicting it, deduplicate uncached signed-in fetches within a request, and retry brief fetch-slot lock contention before returning `request_busy`.
+* Add bounded persistent caching without an external cache, targeted invalidation, and opt-in stale content on failed refreshes. Let signed-in page views read the visitors' saved copy without storing or evicting it, deduplicate uncached signed-in fetches within a request, coalesce simultaneous cold-cache public GET visitors briefly onto an in-flight worker, and retry brief fetch-slot lock contention before returning `request_busy`.
 * Reset the per-request fetch budget automatically on each `rcs_pro_refresh_source` WP-Cron event.
 * Add relative URL rewriting against the final redirect URL (percent-encoding literal spaces as `%20`) and sanitized fallback content (triggered for empty or whitespace-only output while preserving `"0"`).
 * Strip imported styling, IDs, `background`, `ping`, and `data-wp-*` attributes, and let administrators grant up to 16 exact HTTPS image and media origins. Keep `srcset` disabled.

@@ -357,7 +357,7 @@ if ( ! class_exists( 'RemoteContentShortcode' ) ) {
 				$response = htmlentities( $response, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8' );
 			}
 			$response = apply_filters( 'remote_content_shortcode_return', $response, $url );
-			$response = Remote_Content_Shortcode_Output::sanitize( $response, $effective_url );
+			$response = Remote_Content_Shortcode_Output::sanitize( $response, $effective_url, $preserve_markup );
 			return is_wp_error( $response ) ? $this->fail( $response, $url ) : $response;
 		}
 
@@ -443,13 +443,23 @@ if ( ! class_exists( 'RemoteContentShortcode' ) ) {
 			$deadline = Remote_Content_Shortcode_Budget::fetch( $args['timeout'] );
 			if ( false === $deadline || $deadline <= microtime( true ) ) { return new WP_Error( 'request_budget_exceeded' ); }
 			$key = hash( 'sha256', wp_json_encode( array( $url, $args ) ) );
-			$lease = Remote_Content_Shortcode_Cache::acquire_fetch( $key );
-			if ( false === $lease ) { return new WP_Error( 'request_busy' ); }
+			$in_flight = false;
+			$lease = Remote_Content_Shortcode_Cache::acquire_fetch( $key, $in_flight );
+			if ( false === $lease ) {
+				// Coalesce simultaneous cold-cache public GET visitors onto the in-flight worker without blocking stale hits.
+				if ( $in_flight && is_array( $cache ) && ( 0 === $cache[2] || false === Remote_Content_Shortcode_Cache::get( $cache[0], true ) ) ) {
+					$response = Remote_Content_Shortcode_Cache::wait_for( $cache[0], min( $deadline, microtime( true ) + 1.0 ) );
+					if ( false !== $response ) {
+						$this->last_result['cache_status'] = 'hit';
+						return $response;
+					}
+				}
+				return new WP_Error( 'request_busy' );
+			}
 			try {
 				// Recheck after acquiring admission; a prior owner may have just committed the response.
 				if ( is_array( $cache ) ) {
-					Remote_Content_Shortcode_Cache::flush_runtime_cache();
-					$response = Remote_Content_Shortcode_Cache::get( $cache[0] );
+					$response = Remote_Content_Shortcode_Cache::fresh_get( $cache[0] );
 					if ( false !== $response ) {
 						$this->last_result['cache_status'] = 'hit';
 						return $response;

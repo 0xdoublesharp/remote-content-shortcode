@@ -32,7 +32,8 @@ class Remote_Content_Shortcode_Cache {
 	}
 
 	/** Four fixed slots bound both active work and abandoned admission metadata. */
-	public static function acquire_fetch( $key ) {
+	public static function acquire_fetch( $key, &$in_flight = false ) {
+		$in_flight = false;
 		// Another import holds this lock for a few milliseconds. Wait for it instead of showing nothing.
 		for ( $attempt = 0; false === ( $token = self::lock() ); ++$attempt ) {
 			if ( 10 === $attempt ) { return false; }
@@ -49,7 +50,7 @@ class Remote_Content_Shortcode_Cache {
 				$raw = $rows[ $name ]->option_value ?? null;
 				$slot = is_string( $raw ) ? maybe_unserialize( $raw ) : false;
 				if ( is_array( $slot ) && ( $slot['expires'] ?? 0 ) > $now ) {
-					if ( ( $slot['key'] ?? '' ) === $hash ) { return false; }
+					if ( ( $slot['key'] ?? '' ) === $hash ) { $in_flight = true; return false; }
 					$slots[ $id ] = $slot;
 				} elseif ( is_string( $raw ) ) { self::remove_fetch_slot( $id, $raw ); }
 			}
@@ -68,6 +69,23 @@ class Remote_Content_Shortcode_Cache {
 		$id = $lease['id'] ?? null;
 		if ( ! is_int( $id ) || $id < 0 || $id > 3 ) { return; }
 		self::remove_fetch_slot( $id, maybe_serialize( $lease ) );
+	}
+	/** Bypass in-process option and transient caches when rechecking after another worker. */
+	public static function fresh_get( $key ) {
+		$id = self::id( $key );
+		self::flush_runtime_cache();
+		self::forget( '_transient_' . $id );
+		self::forget( '_transient_timeout_' . $id );
+		return self::get( $key );
+	}
+	/** Wait briefly for another worker fetching the same cold public GET to populate the cache. */
+	public static function wait_for( $key, $until ) {
+		while ( microtime( true ) < $until ) {
+			usleep( 50000 );
+			$response = self::fresh_get( $key );
+			if ( false !== $response ) { return $response; }
+		}
+		return false;
 	}
 	private static function remove_fetch_slot( $id, $value ) {
 		global $wpdb;
