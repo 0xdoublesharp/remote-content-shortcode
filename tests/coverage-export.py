@@ -62,7 +62,8 @@ class CoverageExportTests(unittest.TestCase):
 
     def test_profile_defaults_preserve_free_roots_cases_and_minimums(self):
         original_cases = set(coverage.CASES)
-        self.assertEqual(len(original_cases), 47)
+        self.assertEqual(len(original_cases), 52)
+        self.assertTrue({'audit-hardening', 'audit-dns', 'audit-transport', 'audit-concurrency'} <= original_cases)
         self.configure(self.profile())
         coverage.configure_profile()
         self.assertEqual(coverage.PREFIXES,

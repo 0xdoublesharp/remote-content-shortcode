@@ -95,7 +95,7 @@ foreach ( array( false, true ) as $mode ) {
 		df_override( DOMDocument::class, 'loadHTML', false, false, static function () use ( $mode ) {
 			df_libxml( $mode, static function () {
 				$selection = array( 'matches' => 99 );
-				df_assert( ( new DOMDocument() )->saveHTML() === Remote_Content_Shortcode_HTML::transform( '<p>private content</p>', '', '', $selection ), 'Failed parser serialized unparsed input.' );
+				df_assert( '' === Remote_Content_Shortcode_HTML::transform( '<p>private content</p>', '', '', $selection ), 'Failed parser serialized unparsed input.' );
 				df_assert( array( 'matches' => null ) === $selection, 'Whole-document serialization retained stale selection metadata.' );
 			} );
 		} );
@@ -176,6 +176,18 @@ foreach ( array( 1, 2 ) as $fail_at ) {
 	};
 }
 
+$tests['an image address the URL library cannot handle is removed'] = static function () {
+	$trust = static fn() => array( 'https://images.example.com' );
+	$clean = static fn() => Remote_Content_Shortcode_Output::sanitize( '<img src="chart.png" alt="Chart">', 'https://images.example.com/reports/' );
+	add_filter( 'remote_content_shortcode_resource_origins', $trust );
+	try {
+		df_assert( str_contains( $clean(), 'src="https://images.example.com/reports/chart.png"' ), 'The trusted image was not available before the failure.' );
+		df_override( WpOrg\Requests\Iri::class, 'absolutize', static function () { throw new RuntimeException( 'private dependency failure' ); }, true, static function () use ( $clean ) {
+			$html = $clean();
+			df_assert( is_string( $html ) && str_contains( $html, 'alt="Chart"' ) && ! str_contains( $html, 'src=' ) && ! str_contains( $html, 'private' ), 'An image without a checked address was published.' );
+		} );
+	} finally { remove_filter( 'remote_content_shortcode_resource_origins', $trust ); }
+};
 $failures = 0;
 foreach ( $tests as $name => $test ) {
 	try { $test(); echo "PASS $name\n"; }

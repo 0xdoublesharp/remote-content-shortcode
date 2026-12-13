@@ -127,9 +127,9 @@ try:
     environment = dict(os.environ, RCS_TEST_IMAGE=IMAGE, RCS_COVERAGE_DIR=str(WORK),
                        RCS_REPORT_DIR=str(REPORT), RCS_FAULT_TESTS='0' if profile else '1', RCS_PHP_VERSION='8.2',
                        RCS_WORDPRESS_VERSION='7.1.3')
-    logged([sys.executable, str(ROOT / 'tools/ci.py')], 'validation', 300, environment)
+    logged([sys.executable, str(ROOT / 'tools/ci.py')], 'validation', 420, environment)
     logged([sys.executable, str(ROOT / 'tools/coverage-export.py'), '--root', str(TARGET),
-            '--report', str(REPORT), '--manifest', str(WORK / 'files.json'), '--expected-cases', str(len(profile['cases']) if profile else 47),
+            '--report', str(REPORT), '--manifest', str(WORK / 'files.json'), '--expected-cases', str(len(profile['cases']) if profile else 52),
             *(['--profile', str(WORK / 'profile.json')] if profile else [])],
            'export', 30)
     print((REPORT / 'summary.txt').read_text(), end='')

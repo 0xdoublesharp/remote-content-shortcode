@@ -25,11 +25,17 @@ $cases = array(
 	'gzip with multiple members' => array( $reply( gzencode( 'o' ) . gzencode( 'k' ), 'gzip' ), '' ),
 	'chunked gzip is dechunked once' => array( $chunked_gzip, '', $chunked_body ),
 	'deflate response' => array( $reply( gzcompress( 'ok' ), 'deflate' ), '' ),
+	'deflate with trailing bytes' => array( $reply( gzcompress( 'ok' ) . 'x', 'deflate' ), 'Encoded responses' ),
+	'corrupt deflate stream' => array( $reply( "\x78\x9c\xff\xff\xff", 'deflate' ), 'Encoded responses' ),
+	'chunked trailer with encoding' => array( "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n2\r\nok\r\n0\r\nContent-Encoding: gzip\r\n\r\n", 'Encoded responses' ),
 	'gzip one byte below ceiling' => array( $reply( gzencode( substr( $limit, 1 ) ), 'gzip' ), '', substr( $limit, 1 ) ),
 	'gzip at decompressed ceiling' => array( $encoded, 'Encoded responses' ),
 	'truncated gzip' => array( $reply( substr( $small_gzip, 0, -1 ), 'gzip' ), 'Encoded responses' ),
 	'layered encoding' => array( $reply( $small_gzip, 'gzip, identity' ), 'Encoded responses' ),
 	'duplicate encoding fields' => array( $reply( $small_gzip, "gzip\r\nContent-Encoding: identity" ), 'Encoded responses' ),
+	'blank continuation of the encoding field' => array( $reply( 'ok', "identity\r\n " ), '' ),
+	'continuation that adds an encoding' => array( $reply( $small_gzip, "identity\r\n gzip" ), 'Encoded responses' ),
+	'unfinished headers' => array( "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n", 'Missing header/body separator' ),
 	'informational and gzip response' => array( $early . $reply( $small_gzip, 'gzip' ), '' ),
 	'informational and oversized gzip response' => array( $early . $encoded, 'Encoded responses' ),
 	'informational and unsupported encoding' => array( $early . $reply( 'ok', 'br' ), 'Encoded responses' ),
@@ -51,3 +57,10 @@ foreach ( $cases as $name => $case ) {
 		echo "PASS $name\n";
 	} finally { fclose( $pipes[1] ); proc_terminate( $process ); proc_close( $process ); }
 }
+require_once dirname( ( new ReflectionClass( $plugin ) )->getFileName() ) . '/inc/class-remote-content-transport.php';
+try { ( new Remote_Content_Shortcode_Transport() )->request_multiple( array(), array() ); $refused = false; }
+catch ( WpOrg\Requests\Exception $error ) { $refused = 'remote_content_transport_unsupported' === $error->getType(); }
+if ( ! $refused || ! Remote_Content_Shortcode_Transport::test() ) { throw new RuntimeException( 'Unbounded concurrent requests were accepted, or cURL is unavailable.' ); }
+$late = $request->invoke( $plugin, 'http://fixture.invalid:8080/', array( 'method' => 'GET', 'timeout' => 1 ), '127.0.0.1', microtime( true ) - 1 );
+if ( ! is_wp_error( $late ) || 'Request deadline exceeded.' !== $late->get_error_message() ) { throw new RuntimeException( 'A request started after its deadline.' ); }
+echo "PASS concurrent requests are refused and no request starts after its deadline\n";

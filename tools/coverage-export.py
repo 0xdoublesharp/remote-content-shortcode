@@ -23,7 +23,7 @@ CASES = {
     'anonymous-rest-cache', 'render-contexts', 'proxy-transport', 'cache-write',
     'cache-read', 'cache-uninstall', 'uninstall-boundaries', 'regex-budget',
     'cache-multisite', 'dependency-failures', 'transport-dependency-failures',
-    'extension-api', 'free-admin', 'free-platform-boundaries', 'free-platform-failures',
+    'extension-api', 'free-admin', 'admin-builder', 'free-platform-boundaries', 'free-platform-failures',
 } | {'selector-' + case for case in SELECTORS} | {'startup-' + case for case in STARTUPS}
 MINIMUMS = {'lines': 100, 'functions': 100, 'branches': 95}
 FREE_PREFIXES, FREE_CASES, FREE_MINIMUMS = PREFIXES, frozenset(CASES), dict(MINIMUMS)

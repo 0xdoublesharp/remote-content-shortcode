@@ -4,7 +4,7 @@
 if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
-require_once dirname( __DIR__ ) . '/remote-content-shortcode.php';
+require_once getenv( 'RCS_PLUGIN_FILE' ) ?: dirname( __DIR__ ) . '/remote-content-shortcode.php';
 
 $failures = 0;
 echo 'Runtime: PHP ' . PHP_VERSION . '; cURL ' . curl_version()['version'] . '; libxml ' . LIBXML_DOTTED_VERSION . "\n";

@@ -23,7 +23,30 @@ try {
 		$offset = 0; $args = array( $malformed, &$offset );
 		if ( false !== $name->invokeArgs( null, $args ) ) { throw new RuntimeException( 'Malformed or cyclic name was accepted.' ); }
 	}
+	$pointers = '';
+	for ( $i = 1; $i <= 128; ++$i ) { $pointers .= pack( 'n', 0xc000 | ( 2 * $i ) ); }
+	foreach ( array( 'pointer past the end' => "\xc0", 'forbidden character' => "\x01!\x00", 'oversized name' => str_repeat( "\x3f" . str_repeat( 'a', 63 ), 5 ) . "\x00", 'endless pointers' => $pointers . "\x00" ) as $defect => $malformed ) {
+		$offset = 0; $args = array( $malformed, &$offset );
+		if ( false !== $name->invokeArgs( null, $args ) ) { throw new RuntimeException( 'A DNS name was accepted with ' . $defect ); }
+	}
 	echo "PASS malformed and cyclic compressed DNS names\n";
+	foreach ( array( array(), str_repeat( 'a.', 127 ) . 'example', 'exa mple.com', '-example.com' ) as $host ) {
+		if ( false !== Remote_Content_Shortcode_DNS::resolve( $host, microtime( true ) + 1 ) ) { throw new RuntimeException( 'An invalid host name was resolved.' ); }
+	}
+	$query = new ReflectionMethod( Remote_Content_Shortcode_DNS::class, 'query' );
+	foreach ( array( 'bad-owner', 'short-record', 'long-record', 'wrong-class', 'wrong-length', 'bad-alias', 'trailing-alias', 'two-aliases', 'too-many-records', 'wrong-id', 'two-questions', 'other-question', 'other-type', 'short-header', 'tcp-closed', 'tcp-short', 'tcp-long', 'tcp-wrong-id', 'tcp-two-questions', 'tcp-truncated' ) as $defect ) {
+		if ( false !== $query->invoke( null, $defect . '.rcs.test', 1, '127.0.0.1', microtime( true ) + 1 ) ) { throw new RuntimeException( 'A malformed DNS reply was accepted: ' . $defect ); }
+	}
+	echo "PASS malformed UDP and TCP replies are refused\n";
+	$reply = $query->invoke( null, 'other-record.rcs.test', 1, '127.0.0.1', microtime( true ) + 1 );
+	if ( array( 'other-record.rcs.test' => array( '8.8.8.8' ) ) !== ( $reply['addresses'] ?? null ) ) { throw new RuntimeException( 'An unrelated record hid the address.' ); }
+	foreach ( array( 'alias-loop', 'alias-chain', 'hop-0', 'too-many-addresses' ) as $defect ) {
+		if ( false !== Remote_Content_Shortcode_DNS::resolve( $defect . '.rcs.test', microtime( true ) + 3 ) ) { throw new RuntimeException( 'An unbounded DNS answer was accepted: ' . $defect ); }
+	}
+	echo "PASS alias chains and address counts are bounded\n";
+	$exchange = new ReflectionMethod( Remote_Content_Shortcode_DNS::class, 'exchange' );
+	if ( false !== $exchange->invoke( null, '127.0.0.1', 'query', microtime( true ) - 1, false ) || false !== $exchange->invoke( null, '2001:db8::1', 'query', microtime( true ) + 0.2, false ) ) { throw new RuntimeException( 'An expired deadline or unreachable resolver returned data.' ); }
+	echo "PASS an expired deadline and an unreachable resolver return no data\n";
 	$codes = array(); $calls = 0;
 	add_action( 'remote_content_shortcode_error', static function ( $e ) use ( &$codes ) { $codes[] = $e->get_error_code(); } );
 	add_filter( 'pre_http_request', static function ( $pre ) use ( &$calls ) { ++$calls; return $pre; } );

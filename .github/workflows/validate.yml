@@ -61,6 +61,7 @@ jobs:
           node --check inc/admin.js
           node --check inc/admin-workspace.js
           node tests/admin-copy.cjs
+          node --test tests/editor-previews.cjs
       - name: Run bounded Docker checks
         env:
           RCS_WORDPRESS_VERSION: ${{ matrix.wordpress }}

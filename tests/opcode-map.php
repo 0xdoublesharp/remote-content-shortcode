@@ -28,7 +28,7 @@ foreach ( array( 'vld.dump_paths' => '0', 'vld.save_paths' => '0', 'vld.format' 
 // Capture top-level dynamic functions as well as class methods. The main file
 // safely skips registration on its second include; helpers load for the first time.
 require $root . '/remote-content-shortcode.php';
-foreach ( array( 'html', 'regex', 'urls' ) as $helper ) { require_once $root . '/inc/class-remote-content-' . $helper . '.php'; }
+foreach ( array( 'html', 'regex', 'urls', 'transport', 'charset' ) as $helper ) { require_once $root . '/inc/class-remote-content-' . $helper . '.php'; }
 define( 'WP_UNINSTALL_PLUGIN', 'remote-content-shortcode/remote-content-shortcode.php' );
 require $root . '/uninstall.php';
 require $trigger;

@@ -121,11 +121,18 @@ def download_wordpress():
     # copying thousands of individual files through a Docker bind mount.
     wp('download-wordpress', ['core', 'download', '--version=' + WORDPRESS, '--no-extract'],
        isolated=False, timeout=60)
-    archives = list(WP.glob('*.tar.gz'))
+    # WP-CLI can select ZIP or gzip depending on the release and available extensions.
+    archives = [*WP.glob('*.tar.gz'), *WP.glob('*.zip')]
     if len(archives) != 1:
         raise RuntimeError('Expected one verified WordPress archive.')
     archive = archives[0]
-    command(['tar', '-xf', str(archive), '--strip-components=1', '-C', str(WP)], timeout=30)
+    if archive.suffix == '.zip':
+        with zipfile.ZipFile(archive) as release:
+            release.extractall(WORK / 'core')
+        for item in (WORK / 'core' / 'wordpress').iterdir():
+            item.rename(WP / item.name)
+    else:
+        command(['tar', '-xf', str(archive), '--strip-components=1', '-C', str(WP)], timeout=30)
     archive.unlink()
 
 
@@ -283,7 +290,7 @@ try:
         opcode_script = '/pro-source/tests/opcode-map.php' if PRO_COVERAGE else '/source/tests/opcode-map.php'
         check('opcode-map', ['sh', '-o', 'pipefail', '-c',
               f"php -d uopz.disable=0 -d opcache.enable_cli=0 -d vld.dump_paths=0 -d vld.save_paths=0 -d vld.execute=1 /usr/local/bin/wp --allow-root --path=/wordpress eval-file {opcode_script} 2>&1 | awk '/^Class |^End of class |^Function |^Dynamic|^PHP (Warning|Fatal|Parse)|^Error:|^\\[[^]]+\\] PHP (Warning|Fatal|Parse)/ {{print;next}} /^filename:/ {{keep=($0 ~ /remote-content-shortcode/)}} keep {{print}} /PASS captured compiler metadata/ {{print}}'"],
-              environment={'XDEBUG_MODE': 'coverage', 'RCS_DISPOSABLE_OPCODE_MAP': '1'})
+              environment={'XDEBUG_MODE': 'coverage', 'RCS_DISPOSABLE_OPCODE_MAP': '1'}, timeout=60)
     print(f'PASS Docker validation: WordPress {WORDPRESS}, PHP {PHP}', flush=True)
 finally:
     for service in reversed(SERVICES):
