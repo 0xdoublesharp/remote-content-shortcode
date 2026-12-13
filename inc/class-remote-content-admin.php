@@ -156,7 +156,7 @@ class Remote_Content_Shortcode_Admin {
 		if ( null !== $body && ( strlen( $body ) > 65536 || preg_match( '/\[\/?remote_content\b/i', $body ) ) ) { return new WP_Error( 'invalid_builder_body', __( 'Remove remote_content shortcode delimiters from the POST body. Use a source filter for these payloads.', 'remote-content-shortcode' ) ); }
 		if ( 'POST' !== ( $atts['method'] ?? 'GET' ) ) { $body = null; }
 		$url = wp_parse_url( $atts['url'] ?? '' );
-		if ( ! $url || isset( $url['user'] ) || isset( $url['pass'] ) || ! in_array( $url['scheme'] ?? '', array( 'https', 'http' ), true ) || empty( $url['host'] ) ) { return new WP_Error( 'invalid_url' ); }
+		if ( ! $url || isset( $url['user'] ) || isset( $url['pass'] ) || ! in_array( strtolower( $url['scheme'] ?? '' ), array( 'https', 'http' ), true ) || empty( $url['host'] ) ) { return new WP_Error( 'invalid_url' ); }
 		$values = array();
 		foreach ( $atts as $key => $value ) {
 			if ( strlen( $value ) > 4096 ) { return new WP_Error( 'invalid_attributes' ); }
@@ -284,7 +284,8 @@ class Remote_Content_Shortcode_Admin {
 			$html = wp_kses_post( $result['html'] );
 			// A link would replace the preview with another page. The sandbox blocks the new window that this base asks for.
 			$preview = '<!doctype html><html lang="' . esc_attr( get_bloginfo( 'language' ) ) . '" dir="' . ( is_rtl() ? 'rtl' : 'ltr' ) . '"><head><base target="_blank"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src http: https: data:; base-uri \'none\'; form-action \'none\'"><meta name="viewport" content="width=device-width, initial-scale=1"><title>' . esc_html__( 'Remote content preview', 'remote-content-shortcode' ) . '</title><style>body{font:16px/1.6 system-ui,sans-serif;color:#1d2327;margin:24px;overflow-wrap:anywhere}img,video,table{max-width:100%}pre{white-space:pre-wrap}h1,h2,h3{line-height:1.2}</style></head><body>' . $html . '</body></html>';
-			echo '<iframe sandbox title="' . esc_attr__( 'Remote content preview', 'remote-content-shortcode' ) . '" referrerpolicy="no-referrer" srcdoc="' . esc_attr( $preview ) . '"></iframe>';
+			// The browser decodes the outer attribute before parsing the inner document.
+			echo '<iframe sandbox title="' . esc_attr__( 'Remote content preview', 'remote-content-shortcode' ) . '" referrerpolicy="no-referrer" srcdoc="' . esc_attr( str_replace( '&', '&amp;', $preview ) ) . '"></iframe>';
 		}
 		$summary = __( 'Import not verified', 'remote-content-shortcode' );
 		if ( $ok ) {
@@ -415,7 +416,8 @@ class Remote_Content_Shortcode_Admin {
 			echo '<input class="regular-text" id="rcs-' . esc_attr( $key ) . '" name="' . esc_attr( $key ) . '" type="' . ( $limits ? 'number' : 'text' ) . '" aria-describedby="' . esc_attr( $described ) . '"' . ( $error ? ' aria-invalid="true"' : '' );
 			if ( $limits ) { echo ' min="' . esc_attr( $limits[0] ) . '" max="' . esc_attr( $limits[1] ) . '"'; }
 			if ( 'userpwd' === $key ) { echo ' list="rcs-connection-aliases"'; }
-			echo ' value="' . esc_attr( $values[ $key ] ) . '">';
+			// Preserve literal entities in editable source, even after a native form submission.
+			echo ' value="' . esc_attr( str_replace( '&', '&amp;', $values[ $key ] ) ) . '">';
 			if ( 'userpwd' === $key ) {
 				echo '<datalist id="rcs-connection-aliases">';
 				foreach ( array_keys( Remote_Content_Shortcode_Connections::all() ) as $alias ) { echo '<option value="' . esc_attr( $alias ) . '"></option>'; }

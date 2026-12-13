@@ -141,6 +141,8 @@
                     throw new Error('Editor response missing');
                 }
                 if (clearing) {
+                    // Editing the form clears the old status. Its response belongs to the old URL too.
+                    if (version !== revision) { return; }
                     fieldError(next);
                     replaceContents(cleared, next.querySelector('#rcs-editor-feedback'));
                     return;
@@ -200,6 +202,7 @@
                     focusResult(invalid || (feedback.querySelector('.notice-error') ? feedback : destination));
                 }
             } catch (error) {
+                if (clearing && version !== revision) { return; }
                 showError(report, messages.networkError);
                 if (clearing) { return; }
                 if (action === 'test' && tested) {

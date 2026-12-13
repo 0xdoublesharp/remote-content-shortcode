@@ -349,6 +349,16 @@ $tests['diagnostic previews isolate remote styles and landmarks'] = static funct
 	rcs_free_assert( 1 === $preview->query( '//*[@id="preview-overlay"]' )->length && 0 === $preview->query( '//script' )->length, 'Isolated preview lost its content or bypassed sanitization.' );
 	rcs_free_assert( '_blank' === $preview->evaluate( 'string(//head/base/@target)' ), 'A link would replace the preview with another page.' );
 };
+$tests['the Builder preview displays escaped source as literal text'] = static function () use ( $page, $document ) {
+	$source = '<strong>Tea &amp; coffee</strong>';
+	$respond = static fn() => array( 'headers' => array(), 'body' => $source, 'response' => array( 'code' => 200 ) );
+	add_filter( 'pre_http_request', $respond );
+	try {
+		$page_html = $page( 'builder', array( '_wpnonce' => wp_create_nonce( 'rcs_tools' ), 'rcs_action' => 'test', 'url' => 'http://source.rcs.test/ok', 'htmlentities' => 'true' ) );
+		$frame = $document( $page_html )->evaluate( 'string(//iframe/@srcdoc)' );
+		rcs_free_assert( $source === $document( $frame )->evaluate( 'string(//body)' ), 'The preview rendered markup instead of showing its source.' );
+	} finally { remove_filter( 'pre_http_request', $respond ); }
+};
 $tests['sanitized diagnostic HTML has an accessible name'] = static function () use ( $document ) {
 	$render = new ReflectionMethod( Remote_Content_Shortcode_Admin::class, 'result' );
 	ob_start(); $render->invoke( null, array( 'html' => '<p>Preview</p>' ), 'builder' ); $xpath = $document( ob_get_clean() );

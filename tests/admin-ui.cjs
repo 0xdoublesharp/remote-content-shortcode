@@ -385,6 +385,15 @@ fs.mkdirSync(output, { recursive: true });
                 assert(await frame.getByText('Earlier preview', { exact: true }).isVisible());
                 assert.equal((await status.innerText()).trim(), 'Needs refresh');
             });
+            await check('the preview displays literal markup in code examples', async () => {
+                await tab();
+                await field('Source URL').fill('http://127.0.0.1/private');
+                await reveal('Fallback HTML');
+                await field('Fallback HTML').fill('<code>&lt;strong&gt;Example&lt;/strong&gt;</code>');
+                await submit('Test content');
+                const example = page.frameLocator('iframe[title="Remote content preview"]').locator('code');
+                assert.equal(await example.innerText(), '<strong>Example</strong>');
+            });
             await check('clearing the cache keeps the tested result on screen', async () => {
                 await tab();
                 await field('Source URL').fill('http://127.0.0.1/private');
@@ -401,6 +410,21 @@ fs.mkdirSync(output, { recursive: true });
                 assert.equal(await page.locator('[data-rcs-copy]').isDisabled(), false);
                 await field('CSS selector').fill('main');
                 assert.equal((await page.locator('#rcs-clear-status').innerText()).trim(), '', 'An old clearing result stayed after a change.');
+            });
+            await check('a late cache response cannot mark the replacement URL invalid', async () => {
+                await tab();
+                await field('Source URL').fill('unfinished address');
+                await reveal('Cache lifetime (seconds)');
+                const target = page.url();
+                await page.route(target, async route => {
+                    const response = await route.fetch();
+                    await field('Source URL').fill('https://example.org/updated');
+                    await route.fulfill({ response });
+                }, { times: 1 });
+                await submit('Clear cache');
+                assert.equal(await field('Source URL').inputValue(), 'https://example.org/updated');
+                assert.equal(await field('Source URL').getAttribute('aria-invalid'), null);
+                assert.equal((await page.locator('#rcs-clear-status').textContent()).trim(), '');
             });
             await check('a lost connection looks like an error and keeps the settings', async () => {
                 await tab();

@@ -47,6 +47,11 @@ try {
 		}
 	}
 	echo "PASS changed optional values stay visible after generation and validation errors\n";
+	$literal = 'Use &lt;main&gt; &amp; &lt;aside&gt;';
+	$page = rcs_builder_page( array( '_wpnonce' => wp_create_nonce( 'rcs_tools' ), 'rcs_action' => 'generate', 'url' => 'HTTPS://example.com/article', 'fallback' => $literal ) );
+	rcs_builder_assert( $literal === $page->evaluate( 'string(//input[@name="fallback"]/@value)' ), 'Submitting the Builder decoded the author’s literal entities.' );
+	rcs_builder_assert( str_contains( $page->evaluate( 'string(//textarea[@aria-label="Generated shortcode"])' ), 'HTTPS://example.com/article' ), 'A mixed-case HTTP scheme could not be generated.' );
+	echo "PASS Builder keeps literal entities and accepts case-insensitive HTTP schemes\n";
 	$url_state = static function ( $page ) {
 		$field = $page->query( '//input[@id="rcs-url"][@name="url"]' )->item( 0 );
 		rcs_builder_assert( null !== $field, 'Source URL needs a stable field id.' );
