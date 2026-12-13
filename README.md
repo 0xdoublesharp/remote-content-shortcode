@@ -18,11 +18,11 @@ Embed live documentation, changelogs, announcements, tables, or HTML snippets fr
 - **Keep links working.** Resolve relative links and allowed media URLs against the final URL after redirects with `rewrite_urls="true"`.
 - **Control the result.** Replace text with regular expressions, strip HTML, display escaped source, or provide fallback content.
 - **Connect to APIs.** Send GET or POST requests and use administrator-configured Basic, Bearer, or API-key credentials.
-- **Build and inspect imports.** Generate a copyable shortcode, preview sanitized output, manage credential aliases, inspect cache totals, and find local usage under **Tools → Remote content**.
+- **Build and inspect imports.** Generate a copyable shortcode, preview sanitized output, save connections for sources that need credentials, check cache use, and find local usage under **Tools → Remote content**.
 
 ## Quick start
 
-Download the installable `remote-content-shortcode-VERSION.zip` from [GitHub Releases](https://github.com/0xdoublesharp/remote-content-shortcode/releases) once a release is published. Each release includes a SHA256 checksum. Upload the plugin ZIP through **Plugins → Add New → Upload Plugin**, then activate **Remote Content Shortcode**. The package includes its CSS selector dependency.
+Download the installable `remote-content-shortcode-VERSION.zip` from [GitHub Releases](https://github.com/0xdoublesharp/remote-content-shortcode/releases) once a release is published. Each release includes a SHA256 checksum. Upload the plugin ZIP through **Plugins → Add Plugin → Upload Plugin** (or **Add New Plugin** in older versions), then activate **Remote Content Shortcode**. The package includes its CSS selector dependency.
 
 Add a Shortcode block to a post or page:
 
@@ -30,7 +30,7 @@ Add a Shortcode block to a post or page:
 [remote_content url="https://example.com/article" selector="main"]
 ```
 
-Or insert the **Remote content** block and configure its URL, selectors, fallback, rewriting, and cache options. Choose a configured connection alias for authenticated requests. The block also supports named query forwarding (`params`), regular expression replacements (`find`, `replace`), escaped source (`htmlentities`), and plain text (`strip_tags`). Its server-rendered preview uses the same protected renderer as the shortcode. The block supports GET. Use the shortcode for POST requests.
+Or insert the **Remote content** block, enter the source URL and an optional CSS selector, and choose **Show content**. The block settings cover the fallback, URL rewriting, caching, and the connection for a source that needs credentials. They also support named query forwarding (`params`), regular expression replacements (`find`, `replace`), escaped source (`htmlentities`), and plain text (`strip_tags`). Its server-rendered preview uses the same protected renderer as the shortcode. The block supports GET. Use the shortcode for POST requests.
 
 Plugin directory: [Remote Content Shortcode on WordPress.org](https://wordpress.org/plugins/remote-content-shortcode/).
 
@@ -46,7 +46,7 @@ Rewriting resolves relative `href`, `cite`, `src`, and `poster` URLs against the
 
 ### Show images from a trusted origin
 
-Imported `id`, `class`, and `style` attributes are stripped for safety. Remote `src` and `poster` are stripped by default, and `srcset` stays disabled. Administrators can grant up to 16 exact public HTTPS image and media origins in **Tools → Remote content → Connections** or through the `remote_content_shortcode_resource_origins` PHP filter.
+Imported `id`, `class`, `style`, `background`, `ping`, and WordPress Interactivity `data-wp-*` attributes are stripped for safety. Remote `src` and `poster` are stripped by default, and `srcset` stays disabled. Administrators can grant up to 16 exact public HTTPS image and media origins in **Tools → Remote content → Connections** or through the `remote_content_shortcode_resource_origins` PHP filter.
 
 ```php
 add_filter( 'remote_content_shortcode_resource_origins', static function ( $origins ) {
@@ -63,7 +63,7 @@ The visitor's browser can contact an allowed origin to load the media. See [the 
 [remote_content url="https://example.com/status" selector=".status" cache_ttl="300" stale_ttl="3600" fallback="Status is temporarily unavailable."]
 ```
 
-For logged-out visitors, this keeps a response fresh for five minutes. If a refresh fails, the last successful response can be used for up to one additional hour. If no eligible response exists, the fallback appears. Stale content and fallback HTML pass through sanitization.
+A logged-out visit saves the public GET response and keeps it fresh for five minutes, and signed-in page views reuse that saved copy without storing or evicting it. If a refresh fails, the last successful response can be used for up to one additional hour. If no eligible response exists, the fallback appears. Stale content and fallback HTML pass through sanitization.
 
 ### Forward selected query parameters
 
@@ -103,18 +103,18 @@ add_filter( 'remote_content_shortcode_allow_post_render', static function ( $all
 | `remove` | CSS selector for elements to remove first | None |
 | `method` | `GET` or `POST` | `GET` |
 | `timeout` | Shared budget for DNS, redirects, and transfer, 1–30 seconds | `10` |
-| `cache` | Cache public GET responses for logged-out visitors | `true` |
+| `cache` | Save public GET responses on logged-out visits and reuse them on page views | `true` |
 | `cache_ttl` | Fresh cache lifetime, 1–86,400 seconds | `3600` |
 | `stale_ttl` | Additional outage fallback window, 0–86,400 seconds | `0`, disabled |
 | `fallback` | Sanitized HTML for failed or empty imports, up to 4,096 bytes | Empty |
 | `rewrite_urls` | Resolve supported relative URLs against the final remote URL | `false` |
 | `params` | Named query parameters to forward, with optional defaults | None |
-| `userpwd` | Administrator-configured credential alias | None |
+| `userpwd` | Alias of a saved connection | None |
 | `find` / `replace` | Regular expression and replacement text | None |
 | `htmlentities` | Display remote source as escaped text | `false` |
 | `strip_tags` | Return text without HTML, script, or style elements | `false` |
 
-Logged-in visitors, editor previews, and administrator diagnostics bypass response caching. Each site stores at most **32 entries and 8 MiB** of serialized cached payloads. Cache clearing targets an exact request URL or all entries belonging to this plugin.
+A logged-out visit saves the public GET response, and signed-in page views reuse that saved copy without storing or evicting it. Uncached signed-in requests share one fetch per source within a request (including non-busy failures), so repeated imports on a page or during an editor save apply their own selectors and transformations to one fetch. Editor previews, post previews, signed-in REST requests, admin screens, Builder tests, and imports with `cache="false"` fetch fresh content instead of reading the visitor cache. Each site stores at most **32 entries and 8 MiB** of serialized cached payloads. Cache clearing targets an exact request URL or all entries belonging to this plugin.
 
 See [readme.txt](readme.txt) for the complete attribute reference, transformation limits, and WordPress filters and actions.
 
@@ -124,7 +124,7 @@ The `userpwd` attribute names an administrator-configured alias. Open **Tools �
 
 Managed secrets are encrypted with authenticated encryption derived from the WordPress salts. Changing those salts makes existing sealed credentials unreadable. Back up the salts with your database, and re-enter the connection secrets after a deliberate salt rotation. If neither Sodium nor AES-256-GCM is available, credential storage fails without saving plaintext.
 
-Aliases can also be configured in trusted PHP code. These entries appear as read only in Connections, and their storage names and scope are omitted from that list. Passwords and tokens belong outside post content.
+Aliases can also be managed in trusted PHP code or by an add-on (such as Pro OAuth connections). These entries appear as read only in Connections, and their storage names and scope are omitted from that list. Passwords and tokens belong outside post content.
 
 For example, with a `DOCS_API_TOKEN` constant defined separately, add this configuration in an mu-plugin:
 
@@ -156,10 +156,10 @@ An alias grants shortcode authors access to its endpoint. Anyone who can view th
 **Tools → Remote content** has five Free tabs:
 
 - **Builder** keeps source settings, a sanitized preview and a copyable shortcode together. Select **Test content**, inspect the preview, then **Copy shortcode**. Settings stay filled after testing; **Generate shortcode** creates the code without fetching the source. POST bodies entered here become post content when the generated shortcode is copied.
-- **Connections** stores up to 32 encrypted credential aliases per site, lists read-only PHP aliases, and manages trusted image and media origins.
-- **Cache** shows active indexed entry and byte totals and clears an exact source URL or all plugin entries.
+- **Connections** stores up to 32 encrypted credential aliases per site, lists read-only aliases managed in code or by an add-on, and manages trusted image and media origins.
+- **Cache** shows how many responses are saved, their size, and the limits. It clears an exact source URL or all plugin entries.
 - **Usage** scans public post types, including custom post types, as well as synced patterns and block templates. It lists matches 20 at a time without fetching sources or displaying post content.
-- **Help** includes a copyable environment summary without source URLs, credentials or content.
+- **Help** explains each step and shortcode attribute, and has an environment summary to copy without source URLs, credentials or content.
 
 The shortcode, block, selectors, public GET cache, stale fallback, URL rewriting, Basic/Bearer/API-key connections and all five tabs are part of Free. Free works independently and has no license client or licensing-service dependency.
 
@@ -187,13 +187,13 @@ Uninstalling Free removes its cached data and administrator-managed connection r
 
 ## Security and compatibility
 
-Imported HTML passes through WordPress's `wp_kses_post()` after transformations and output filters. Scripts, event handlers, and disallowed markup are removed. Sanitization cannot be disabled through a shortcode attribute.
+Imported HTML removes `<script>`, `<style>`, `<template>`, closed `<head>` contents, and HTML comments, strips `id`, `class`, `style`, `background`, `ping`, and WordPress Interactivity `data-wp-*` attributes, encodes `[` as `&#091;`, and passes through WordPress's `wp_kses_post()` after transformations and output filters. Scripts, event handlers, and disallowed markup are removed. Sanitization cannot be disabled through a shortcode attribute.
 
 Requests accept only public HTTP and HTTPS destinations. Local files, private networks, loopback and link-local addresses, embedded URL credentials, and unsafe ports are rejected. DNS addresses are checked and pinned, TLS certificates are verified, and each permitted GET redirect is validated.
 
 Resource limits include:
 
-- Responses with no content encoding or `Content-Encoding: identity` are accepted. The transport stream-decompresses `gzip` and `deflate` under a strict **1 MiB** decompressed ceiling. Unsupported encodings such as `br` and `zstd` and bodies exceeding the limit after decompression are rejected.
+- Responses with no content encoding or `Content-Encoding: identity` are accepted. The transport stream-decompresses `gzip` and `deflate` under a strict **1 MiB** decompressed ceiling. Unsupported encodings such as `br` and `zstd` and bodies exceeding the limit after decompression are rejected. Non-UTF-8 text responses and UTF-8/UTF-16 BOMs are converted to UTF-8 and re-checked against the 1 MiB ceiling.
 - CSS processing allows up to **2,000 elements**, depth **32**, and selectors up to **256 bytes**, with additional work limits for expensive expressions.
 - Invalid inputs, unsupported selectors, and failed requests produce empty output or the configured fallback.
 

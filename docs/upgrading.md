@@ -13,14 +13,14 @@ Version 2.0.0 changes how destinations, remote HTML, credentials, and selectors 
 
 | Existing behavior | Version 2.0.0 behavior and migration |
 | --- | --- |
-| Remote scripts, inline event handlers, or other executable markup | WordPress post-HTML sanitization removes them after every transformation. Use trusted local code for interactive functionality, or `htmlentities="true"` when displaying source. |
+| Remote scripts, inline event handlers, HTML comments, or other executable markup | The sanitizer removes `<script>`, `<style>`, `<template>`, closed `<head>` contents, HTML comments, and `data-wp-*` WordPress Interactivity attributes, and WordPress post-HTML sanitization strips remaining disallowed markup after every transformation. Use trusted local code for interactive functionality, or `htmlentities="true"` when displaying source. |
 | Local paths, `file://`, intranet URLs, or metadata addresses | Only public HTTP and HTTPS destinations are accepted. Move the intended published content to an appropriate public endpoint. |
 | Disabled TLS verification or SSL-bypass filters | Certificates are always verified. Fix the endpoint's certificate and hostname. |
 | Implicit credential lookup or plaintext `userpwd` values | Save a connection with an HTTPS origin, exact endpoint path and allowed methods, or configure a PHP alias with explicit storage. See the example below. Remove passwords or tokens saved in post content and rotate exposed credentials. |
 | Credential lookup using the ambient post's metadata | Configure an explicit positive integer `post_id` and a protected metadata key that is not REST-exposed, or move the credential to a constant or option. |
 | jQuery selectors such as `p:eq(0)` | Use supported CSS, for example `p:first-of-type` when the intended match is the first `p` sibling. CSS sibling positions and jQuery result-set indexes are different, so verify the selected output. |
 | Imported relative links and media | Set `rewrite_urls="true"` to resolve relative `href`, `cite`, `src`, and `poster` URLs against the final URL after redirects. Remote `src` and `poster` are stripped by default. Administrators can grant up to 16 exact public HTTPS origins in **Tools → Remote content → Connections** or with the `remote_content_shortcode_resource_origins` PHP filter. `srcset` stays disabled. |
-| Imported inline styles, classes, or IDs | The output strips `id`, `class`, and `style`. Apply styling through trusted local code. A link such as `#details` stays on the WordPress page and needs a local anchor because the remote ID has been removed. |
+| Imported inline styles, classes, IDs, or Interactivity attributes | The output strips `id`, `class`, `style`, `background`, `ping`, and `data-wp-*`. Apply styling and interactive behavior through trusted local code. A link such as `#details` stays on the WordPress page and needs a local anchor because the remote ID has been removed. |
 | POST shortcodes | Grant repeat-safe endpoints through `remote_content_shortcode_allow_post_render`; credential method grants alone do not enable public POST rendering. |
 | Custom system resolver configuration | DNS shares the HTTP deadline. If `/etc/resolv.conf` is unavailable or has no usable numeric resolvers, define `REMOTE_CONTENT_DNS_SERVERS` with up to three numeric resolver addresses. |
 | Compressed responses | `Content-Encoding: identity` is accepted. The transport stream-decompresses `gzip` and `deflate` under a strict 1 MiB decompressed ceiling. Unsupported encodings such as `br` and `zstd` and bodies exceeding the limit after decompression are rejected. Configure the endpoint to send a supported encoding or return a smaller fragment. |
@@ -54,9 +54,9 @@ Only configure endpoints whose responses are intended for the post's audience. A
 ## After updating
 
 1. Run imports through **Tools → Remote content** and check the preview, HTTP status, error code, and match count.
-2. Visit representative pages while logged out. Confirm selection/removal, links, images, and fallback messages. Check editor previews separately because they bypass visitor caching.
+2. Visit representative pages while logged out to populate the visitor cache, and confirm selection/removal, links, images, and fallback messages. Signed-in views of published pages also display that saved visitor copy without overwriting or evicting it, while editor previews, post previews, and Builder tests bypass visitor caching and fetch fresh content.
 3. Clear this plugin's cache and any page/CDN caches when checking changed content.
-4. Verify authenticated imports with their configured aliases. The upgrade preserves saved posts and existing external credential storage, but does not create aliases automatically. PHP-defined aliases remain read only in Connections.
+4. Verify authenticated imports with their configured aliases. The upgrade preserves saved posts and existing external credential storage, but does not create aliases automatically. Aliases managed in code or by an add-on remain read only in Connections.
 5. If you move a GET shortcode into a Remote content block, carry over the connection alias, named query forwarding (`params`), regular expression replacement (`find`, `replace`), escaped source (`htmlentities`), and plain-text settings (`strip_tags`) as applicable. Keep POST imports in the shortcode.
 
 The shortcode, block, transformations, public GET cache, stale fallback, URL rewriting, Basic/Bearer/API-key authentication and all five Tools tabs remain in Free. Pro is a separate optional add-on; no Free functionality depends on a license service.
