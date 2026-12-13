@@ -116,7 +116,7 @@ fs.mkdirSync(output, { recursive: true });
                 assert.equal(await field('Cache lifetime (seconds)').inputValue(), '300');
                 assert.equal(await field('Timeout (seconds)').inputValue(), '30');
                 assert.equal(await field('Rewrite relative URLs').inputValue(), 'true');
-                assert((await field('Generated shortcode').inputValue()).includes('timeout="&quot;30&quot;"'));
+                assert((await field('Generated shortcode').inputValue()).includes(' timeout="30"'));
                 assert((await page.locator('.wrap').innerText()).includes('five seconds'));
             });
             await check('builder retains public values after a validation error', async () => {
@@ -146,6 +146,19 @@ fs.mkdirSync(output, { recursive: true });
                 assert.equal(await field('Source URL').getAttribute('aria-invalid'), null);
                 assert((await field('Generated shortcode').inputValue()).includes('https://example.com/articles'));
             });
+            await check('mobile validation focuses the source above the error guidance', async () => {
+                await page.setViewportSize({ width: 390, height: 844 });
+                try {
+                    await tab();
+                    await field('Source URL').fill('ftp://example.com/');
+                    await submit('Generate shortcode');
+                    assert(await field('Source URL').evaluate(input => document.activeElement === input));
+                    const error = await page.locator('#rcs-error-url').boundingBox();
+                    assert(error.y > 0 && error.y + error.height < 844);
+                } finally {
+                    await page.setViewportSize({ width: 1440, height: 1000 });
+                }
+            });
             await check('persistent editor keeps preview and shortcode aligned without navigation', async () => {
                 await tab();
                 let navigations = 0;
@@ -154,10 +167,7 @@ fs.mkdirSync(output, { recursive: true });
                 try {
                     await page.evaluate(() => {
                         window.__rcsEditorSession = 'persistent-editor';
-                        Object.defineProperty(navigator, 'clipboard', {
-                            configurable: true,
-                            value: { writeText: async value => { window.__rcsCopiedShortcode = value; } },
-                        });
+                        window.addEventListener('copy', event => { window.__rcsCopiedShortcode = event.clipboardData.getData('text/plain'); });
                     });
                     const previewStatus = page.locator('#rcs-preview-status');
                     const codeStatus = page.locator('#rcs-shortcode-status');
@@ -189,6 +199,21 @@ fs.mkdirSync(output, { recursive: true });
                     await page.frameLocator('iframe[title="Remote content preview"]').getByText('Persistent editor preview', { exact: true }).waitFor();
                     await frame.evaluate(element => { element.dataset.rcsTestIdentity = 'first-preview'; });
                     const firstPreview = await frame.getAttribute('srcdoc');
+
+                    await reveal('Cache lifetime (seconds)');
+                    await field('Cache lifetime (seconds)').fill('300');
+                    assert.equal(await previewStatus.innerText(), 'Fallback preview');
+                    assert.equal(await copy.isDisabled(), true);
+                    await field('Cache lifetime (seconds)').fill('3600');
+                    assert.equal(await copy.isDisabled(), false);
+                    assert.equal(await codePanel.getAttribute('data-state'), 'unverified');
+                    await field('CSS selector').fill('section');
+                    assert.equal(await frame.getAttribute('data-stale-preview'), 'true');
+                    await field('CSS selector').fill('main');
+                    assert.equal(await frame.getAttribute('data-stale-preview'), null);
+                    assert.equal(await previewStatus.innerText(), 'Fallback preview');
+                    assert.equal(await codeStatus.innerText(), 'Generated · preview not verified');
+                    assert.equal(await copy.isDisabled(), false);
 
                     await field('CSS selector').fill('article');
                     assert.equal((await previewStatus.innerText()).trim(), 'Needs refresh');
@@ -276,6 +301,136 @@ fs.mkdirSync(output, { recursive: true });
                     page.off('framenavigated', recordNavigation);
                 }
             });
+            await check('a copied shortcode can be pasted straight into a post', async () => {
+                await tab();
+                await field('Source URL').fill('https://example.com/news?a=1&b=2');
+                await field('CSS selector').fill('main > p');
+                await submit('Generate shortcode');
+                const shortcode = await field('Generated shortcode').inputValue();
+                await page.getByRole('button', { name: 'Copy shortcode', exact: true }).click();
+                await page.getByText('Shortcode copied.', { exact: true }).waitFor();
+                try {
+                    await page.goto(base + '/wp-admin/post-new.php');
+                    await page.waitForFunction(() => wp.data.select('core/editor')?.getCurrentPostId());
+                    await page.evaluate(() => {
+                        wp.data.dispatch('core/preferences').set('core/edit-post', 'welcomeGuide', false);
+                        wp.data.dispatch('core/block-editor').insertDefaultBlock();
+                    });
+                    const canvas = await page.locator('iframe[name="editor-canvas"]').count() ? page.frameLocator('iframe[name="editor-canvas"]') : page;
+                    await canvas.locator('[data-type="core/paragraph"]').first().click();
+                    await page.keyboard.press('ControlOrMeta+V');
+                    await page.waitForFunction(() => wp.data.select('core/block-editor').getBlocks().some(block => block.name === 'core/shortcode'));
+                    const blocks = await page.evaluate(() => wp.data.select('core/block-editor').getBlocks().map(block => [block.name, block.attributes.text]));
+                    assert.deepEqual(blocks, [['core/shortcode', shortcode]]);
+                } finally {
+                    page.once('dialog', dialog => dialog.accept());
+                    await page.goto(base + '/wp-admin/');
+                }
+            });
+            await check('a refused number opens its settings group', async () => {
+                await tab();
+                await field('Source URL').fill('http://127.0.0.1/private');
+                await reveal('Cache lifetime (seconds)');
+                await field('Cache lifetime (seconds)').fill('604800');
+                const group = page.locator('details').filter({ has: field('Cache lifetime (seconds)') });
+                await group.locator('summary').click();
+                assert.equal(await group.getAttribute('open'), null);
+                await page.getByRole('button', { name: 'Generate shortcode', exact: true }).click();
+                assert.equal(await group.getAttribute('open'), '');
+                assert(await field('Cache lifetime (seconds)').evaluate(element => document.activeElement === element), 'The number to correct does not have focus.');
+                assert((await group.innerText()).includes('86400'), 'The limit is not stated.');
+            });
+            await check('correcting a refused address makes the earlier result usable again', async () => {
+                await tab();
+                await field('Source URL').fill('http://127.0.0.1/private');
+                await submit('Generate shortcode');
+                const copy = page.locator('[data-rcs-copy]'), status = page.locator('#rcs-shortcode-status');
+                await field('Source URL').fill('ftp://example.com/');
+                await submit('Generate shortcode');
+                assert.equal((await status.innerText()).trim(), 'Fix the error before copying');
+                assert.equal(await copy.isDisabled(), true);
+                await field('Source URL').fill('http://127.0.0.1/private');
+                assert.equal(await field('Source URL').getAttribute('aria-invalid'), null);
+                assert.equal(await field('Source URL').getAttribute('aria-describedby'), 'rcs-help-url');
+                assert.equal(await page.locator('.rcs-url-notice, #rcs-error-url').count(), 0);
+                assert.equal((await status.innerText()).trim(), 'Generated · preview not verified');
+                assert.equal(await copy.isDisabled(), false);
+            });
+            await check('failed and refused tests never pass off the earlier preview as the new one', async () => {
+                await tab();
+                await field('Source URL').fill('http://127.0.0.1/private');
+                await reveal('Fallback HTML');
+                await field('Fallback HTML').fill('<p>Earlier preview</p><a href="' + base + '/?rcs-preview-link">Imported link</a>');
+                await submit('Test content');
+                const preview = page.locator('#rcs-preview-content'), status = page.locator('#rcs-preview-status');
+                const frame = page.frameLocator('iframe[title="Remote content preview"]');
+                const visits = [];
+                const watch = request => { if (request.url().includes('rcs-preview-link')) visits.push(request.url()); };
+                page.on('request', watch);
+                await frame.getByText('Imported link', { exact: true }).click();
+                await page.waitForTimeout(500);
+                page.off('request', watch);
+                assert.deepEqual(visits, [], 'A link left the preview.');
+                assert(await frame.getByText('Earlier preview', { exact: true }).isVisible());
+                await reveal('Connection');
+                await field('Connection').fill('two words');
+                await submit('Test content');
+                assert.equal((await status.innerText()).trim(), 'Needs refresh');
+                assert.equal(await preview.locator('.rcs-preview-empty').count(), 0, 'The first-run prompt appeared below an earlier preview.');
+                assert((await page.locator('#rcs-editor-feedback .notice-error').innerText()).includes('An alias has no spaces.'));
+                await field('Connection').fill('');
+                await field('Fallback HTML').fill('');
+                await submit('Test content');
+                assert((await preview.innerText()).startsWith('Previous preview. The latest test failed.'));
+                assert(await frame.getByText('Earlier preview', { exact: true }).isVisible());
+                assert.equal((await status.innerText()).trim(), 'Needs refresh');
+            });
+            await check('clearing the cache keeps the tested result on screen', async () => {
+                await tab();
+                await field('Source URL').fill('http://127.0.0.1/private');
+                await reveal('Fallback HTML');
+                await field('Fallback HTML').fill('<p>Kept preview</p>');
+                await submit('Test content');
+                const code = await field('Generated shortcode').inputValue();
+                await reveal('Cache lifetime (seconds)');
+                await submit('Clear cache');
+                assert((await page.locator('#rcs-clear-status').innerText()).includes('No matching cache entries.'));
+                assert(await page.getByRole('button', { name: 'Clear cache', exact: true }).evaluate(element => document.activeElement === element), 'Clearing the cache moved focus.');
+                assert.equal((await page.locator('#rcs-preview-status').innerText()).trim(), 'Fallback preview');
+                assert.equal(await field('Generated shortcode').inputValue(), code);
+                assert.equal(await page.locator('[data-rcs-copy]').isDisabled(), false);
+                await field('CSS selector').fill('main');
+                assert.equal((await page.locator('#rcs-clear-status').innerText()).trim(), '', 'An old clearing result stayed after a change.');
+            });
+            await check('a lost connection looks like an error and keeps the settings', async () => {
+                await tab();
+                await field('Source URL').fill('http://127.0.0.1/private');
+                await reveal('Cache lifetime (seconds)');
+                const lose = route => route.request().method() === 'POST' ? route.abort() : route.continue();
+                await page.route(page.url(), lose);
+                try {
+                    for (const [name, region] of [['Test content', '#rcs-editor-feedback'], ['Clear cache', '#rcs-clear-status']]) {
+                        await page.getByRole('button', { name, exact: true }).click();
+                        assert((await page.locator(region + ' .notice-error').innerText()).includes('could not be completed'));
+                        await waitForEditor();
+                    }
+                } finally { await page.unroute(page.url(), lose); }
+                assert.equal(await field('Source URL').inputValue(), 'http://127.0.0.1/private');
+                await submit('Generate shortcode');
+                assert.equal((await page.locator('#rcs-editor-feedback').textContent()).trim(), 'Shortcode updated.', 'A preview was mentioned although there is none.');
+            });
+            await check('testing and generating from the keyboard keeps focus on the button', async () => {
+                await tab();
+                await field('Source URL').fill('http://127.0.0.1/private');
+                for (const name of ['Test content', 'Generate shortcode']) {
+                    const button = page.getByRole('button', { name, exact: true });
+                    await button.focus();
+                    await Promise.all([page.waitForResponse(isBuilderResponse), page.keyboard.press('Enter')]);
+                    await waitForEditor();
+                    assert(await button.evaluate(element => document.activeElement === element), name + ' lost keyboard focus.');
+                    assert.equal(await button.getAttribute('aria-disabled'), null);
+                }
+            });
             await check('editor remains usable without JavaScript', async () => {
                 const plain = await browser.newContext({ javaScriptEnabled: false, reducedMotion: 'reduce', storageState: await context.storageState(), viewport: { width: 390, height: 844 } });
                 try {
@@ -298,6 +453,8 @@ fs.mkdirSync(output, { recursive: true });
                 } finally { await plain.close(); }
             });
             const alias = 'ui_' + engine;
+            const savedConnection = () => page.locator('details.rcs-connection').filter({ has: page.locator('input[name="alias"][value="' + alias + '"]') });
+            const newConnection = () => page.locator('form').filter({ has: page.locator('input[name="new_connection"]') });
             await check('invalid connection creation retains public scope and clears its secret', async () => {
                 await tab('connections');
                 const form = page.locator('form').filter({ has: page.locator('input[name="alias"][value=""]') });
@@ -316,7 +473,25 @@ fs.mkdirSync(output, { recursive: true });
                 await Promise.all([page.waitForNavigation(), retained.getByRole('button', { name: 'Save connection', exact: true }).click()]);
                 await page.locator('.notice-success').waitFor();
             });
+            await check('adding a connection never replaces a saved one', async () => {
+                await tab('connections');
+                await newConnection().getByLabel('Alias', { exact: true }).fill(alias);
+                await newConnection().getByLabel('HTTPS origin', { exact: true }).fill('https://other.example.com');
+                await newConnection().getByLabel('Exact endpoint path', { exact: true }).fill('/other');
+                await newConnection().getByLabel('Secret', { exact: true }).fill('ui-other-token');
+                await Promise.all([page.waitForNavigation(), newConnection().getByRole('button', { name: 'Save connection', exact: true }).click()]);
+                const input = newConnection().getByLabel('Alias', { exact: true });
+                assert.equal(await input.getAttribute('aria-invalid'), 'true');
+                assert(await input.evaluate(element => document.activeElement === element), 'The field to correct does not have focus.');
+                assert((await newConnection().locator('.rcs-field-error').innerText()).includes('already uses this alias'));
+                assert.equal(await newConnection().getByLabel('HTTPS origin', { exact: true }).inputValue(), 'https://other.example.com');
+                assert.equal(await savedConnection().getAttribute('open'), null);
+                await savedConnection().locator('summary').click();
+                assert.equal(await savedConnection().getByLabel('HTTPS origin', { exact: true }).inputValue(), 'https://example.com');
+            });
             await check('invalid connection edit retains unchecked methods without populating another form', async () => {
+                await tab('connections');
+                await savedConnection().locator('summary').click();
                 const form = page.locator('form').filter({ has: page.locator('input[name="alias"][value="' + alias + '"]') });
                 await form.getByLabel('HTTPS origin', { exact: true }).fill('http://edited.example.com');
                 await form.getByLabel('GET', { exact: true }).uncheck();
@@ -325,7 +500,20 @@ fs.mkdirSync(output, { recursive: true });
                 assert.equal(await retained.getByLabel('HTTPS origin', { exact: true }).inputValue(), 'http://edited.example.com');
                 assert.equal(await retained.getByLabel('GET', { exact: true }).isChecked(), false);
                 assert.equal(await page.locator('form').filter({ has: page.locator('input[name="alias"][value=""]') }).getByLabel('HTTPS origin', { exact: true }).inputValue(), '');
-                await Promise.all([page.waitForNavigation(), retained.getByRole('button', { name: 'Delete connection', exact: true }).click()]);
+            });
+            await check('deleting a connection asks first', async () => {
+                await tab('connections');
+                await savedConnection().locator('summary').click();
+                const remove = savedConnection().getByRole('button', { name: 'Delete connection', exact: true });
+                let question = '';
+                page.once('dialog', async dialog => { question = dialog.message(); await dialog.dismiss(); });
+                await remove.click();
+                assert(question.includes(alias), 'The confirmation does not name the connection.');
+                assert(await remove.isVisible(), 'Cancelling left the page.');
+                page.once('dialog', dialog => dialog.accept());
+                await Promise.all([page.waitForNavigation(), remove.click()]);
+                assert.equal((await page.locator('.notice-success').innerText()).trim(), 'Connection deleted.');
+                assert.equal(await savedConnection().count(), 0);
             });
             await check('connection fields have WordPress text-input styling', async () => {
                 await tab('connections');
@@ -349,6 +537,105 @@ fs.mkdirSync(output, { recursive: true });
                 assert.equal(await muted(), true);
                 assert.equal(await header.isDisabled(), false);
                 assert.equal(await form.evaluate(element => new FormData(element).get('header')), 'X-Custom-Key');
+            });
+            await check('the support summary can be copied from Help', async () => {
+                await tab('help');
+                await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async value => { window.__rcsCopiedSummary = value; } } }));
+                await page.getByRole('button', { name: 'Copy support summary', exact: true }).click();
+                await page.getByText('Support summary copied.', { exact: true }).waitFor();
+                assert.equal(await page.evaluate(() => window.__rcsCopiedSummary), await field('Support summary').inputValue());
+            });
+            await check('the block asks for its source in place and loads it once', async () => {
+                const previews = [];
+                let reply = { rendered: '<p>Block preview</p><a href="' + base + '/?rcs-block-link">Imported link</a>' };
+                const renderer = url => url.href.includes('block-renderer');
+                await page.route(renderer, route => {
+                    previews.push(route.request().postDataJSON().attributes);
+                    return route.fulfill({ contentType: 'application/json', body: JSON.stringify(reply) });
+                });
+                try {
+                    await page.goto(base + '/wp-admin/post-new.php');
+                    await page.waitForFunction(() => window.wp?.blocks?.getBlockType('remote-content-shortcode/remote-content') && wp.data.select('core/editor')?.getCurrentPostId());
+                    const id = await page.evaluate(() => {
+                        wp.data.dispatch('core/preferences').set('core/edit-post', 'welcomeGuide', false);
+                        const block = wp.blocks.createBlock('remote-content-shortcode/remote-content');
+                        wp.data.dispatch('core/block-editor').insertBlock(block);
+                        return block.clientId;
+                    });
+                    const attributes = () => page.evaluate(id => wp.data.select('core/block-editor').getBlockAttributes(id), id);
+                    const canvas = await page.locator('iframe[name="editor-canvas"]').count() ? page.frameLocator('iframe[name="editor-canvas"]') : page;
+                    const block = canvas.locator('[data-block="' + id + '"]');
+                    const source = block.getByLabel('Source URL', { exact: true });
+                    const focused = locator => locator.evaluate(element => element.ownerDocument.activeElement === element);
+                    await source.pressSequentially('https://example.com');
+                    await page.waitForTimeout(1000);
+                    assert.equal(previews.length, 0, 'Typing an address started an import.');
+                    assert.equal((await attributes()).url, '', 'Typing an address changed the post.');
+                    await source.fill('example.com/news');
+                    await source.press('Enter');
+                    assert.equal(await source.getAttribute('aria-invalid'), 'true');
+                    assert(await focused(source), 'The address to correct does not have focus.');
+                    await source.fill(' https://example.com/news ');
+                    await block.getByLabel('CSS selector (optional)', { exact: true }).fill('main');
+                    await block.getByRole('button', { name: 'Show content', exact: true }).click();
+                    await block.getByText('Block preview', { exact: true }).waitFor();
+                    assert.deepEqual(previews.map(({ url, selector }) => [url, selector]), [['https://example.com/news', 'main']]);
+                    assert(await focused(block), 'Keyboard focus left the block when its preview replaced the form.');
+                    await page.evaluate(() => wp.data.dispatch('core/editor').undo());
+                    const { url, selector } = await attributes();
+                    assert.deepEqual([url, selector], ['', ''], 'One undo must revert the setup.');
+                    await page.evaluate(() => wp.data.dispatch('core/editor').redo());
+                    await block.getByText('Block preview', { exact: true }).waitFor();
+                    const link = await block.getByText('Imported link', { exact: true }).boundingBox();
+                    assert(await block.getByText('Imported link', { exact: true }).evaluate(el => !!el.closest('[inert]')), 'Rendered preview HTML is not inert.');
+                    await page.mouse.click(link.x + link.width / 2, link.y + link.height / 2);
+                    await page.waitForTimeout(500);
+                    assert(await block.getByText('Block preview', { exact: true }).isVisible(), 'A link in the preview replaced the editor.');
+                    assert.equal(await page.evaluate(() => wp.data.select('core/block-editor').getSelectedBlockClientId()), id, 'Clicking the preview did not select the block.');
+
+                    await page.evaluate(() => wp.data.dispatch('core/edit-post').openGeneralSidebar('edit-post/block'));
+                    const refreshBox = await page.getByRole('button', { name: 'Refresh preview', exact: true }).boundingBox();
+                    const toolsBox = await page.getByRole('link', { name: /Test sources in Tools/ }).boundingBox();
+                    assert(toolsBox && refreshBox && toolsBox.y - (refreshBox.y + refreshBox.height) >= 8, 'Tools link crowds Refresh preview in the block sidebar.');
+                    const loaded = previews.length;
+                    const panel = page.getByRole('button', { name: 'Caching & request', exact: true });
+                    await panel.click();
+                    await field('Cache lifetime (seconds)').fill('300');
+                    assert.equal((await attributes()).cacheTtl, 300, 'A number is lost when the post is saved from its field.');
+                    await page.evaluate(id => wp.data.dispatch('core/block-editor').updateBlockAttributes(id, { className: 'news', metadata: { name: 'News' } }), id);
+                    await page.waitForTimeout(1000);
+                    assert.equal(previews.length, loaded, 'A setting that cannot change the import fetched it again.');
+
+                    reply = { rendered: '', rcs_code: 'selector_no_matches', rcs_message: 'No matching content.' };
+                    await field('CSS selector').fill('.missing');
+                    await block.getByText('No matching content.', { exact: true }).waitFor();
+                    assert(await block.getByText('No matching content.', { exact: true }).evaluate(el => !el.closest('[inert]') && !!el.closest('[role="status"]')), 'Error message is inert or missing role=status.');
+                    assert.equal(previews.length, loaded + 1);
+                    assert(!('className' in previews[loaded]) && !('metadata' in previews[loaded]), 'The preview repeats the class that the editor already adds.');
+                    await page.evaluate(id => wp.data.dispatch('core/block-editor').updateBlockAttributes(id, { url: '', selector: '' }), id);
+                    await source.fill('https://example.com/news');
+                    await source.press('Enter');
+                    await block.getByText('No matching content.', { exact: true }).waitFor();
+                    // Verify initial loading status is accessible (not inside inert).
+                    let releaseSlow;
+                    const slowWait = new Promise(resolve => { releaseSlow = resolve; });
+                    await page.unroute(renderer);
+                    await page.route(renderer, async route => {
+                        await slowWait;
+                        return route.fulfill({ contentType: 'application/json', body: JSON.stringify(reply) });
+                    });
+                    await page.evaluate(id => wp.data.dispatch('core/block-editor').updateBlockAttributes(id, { url: '', selector: '' }), id);
+                    await source.fill('https://example.com/slow');
+                    await source.press('Enter');
+                    await block.getByText('Loading the preview…', { exact: true }).waitFor();
+                    assert(await block.getByText('Loading the preview…', { exact: true }).evaluate(el => !el.closest('[inert]') && !!el.closest('[role="status"]')), 'Loading status is inert or missing role=status.');
+                    releaseSlow();
+                    await block.getByText('No matching content.', { exact: true }).waitFor();
+                } finally {
+                    await page.unroute(renderer);
+                    page.once('dialog', dialog => dialog.accept());
+                    await page.goto(base + '/wp-admin/');
+                }
             });
             await check('all admin tabs fit desktop tablet and mobile widths', async () => {
                 for (const width of [1440, 768, 390, 320]) {

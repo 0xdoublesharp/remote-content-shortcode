@@ -42,7 +42,56 @@ try {
 } finally {
 	remove_filter( 'remote_content_shortcode_url', $capture_url );
 }
+$save = static function ( $attrs ) {
+	Remote_Content_Shortcode_Budget::reset();
+	return do_blocks( serialize_block( array( 'blockName' => 'remote-content-shortcode/remote-content', 'attrs' => $attrs, 'innerBlocks' => array(), 'innerHTML' => '', 'innerContent' => array() ) ) );
+};
+$plain = $save( $fixture_attrs );
+foreach ( array( array( 'className' => 'news-import' ), array( 'style' => array( 'color' => array( 'text' => 'red' ) ) ), array( 'metadata' => array( 'blockVisibility' => array( 'viewport' => array( 'mobile' => false ) ) ) ) ) as $settings ) {
+	$html = $save( $fixture_attrs + $settings );
+	rcs_ab_assert( preg_match( '~^<div class="[^"]*wp-block-remote-content-shortcode-remote-content[^"]*">(.*)</div>$~s', trim( $html ), $match ) && trim( $plain ) === trim( $match[1] ), 'A block setting has no element to apply to: ' . key( $settings ) );
+}
+rcs_ab_assert( ( new WP_HTML_Tag_Processor( $save( $fixture_attrs + array( 'className' => 'news-import' ) ) ) )->next_tag( array( 'class_name' => 'news-import' ) ), 'The published block lost its CSS class.' );
+rcs_ab_assert( $plain === $save( $fixture_attrs + array( 'metadata' => array( 'name' => 'News' ) ) ) && '' === $save( array( 'url' => '', 'className' => 'news-import' ) ), 'Renaming a block changed the page, or an empty import left an empty element.' );
 $old_user = get_current_user_id();
+$author = wp_insert_user( array( 'user_login' => 'rcs-author-' . wp_generate_uuid4(), 'user_pass' => wp_generate_password(), 'role' => 'author' ) );
+rcs_ab_assert( ! is_wp_error( $author ), 'Could not create author fixture.' );
+try {
+	wp_set_current_user( $author );
+	$preview = static function ( $attributes, $route = '/wp/v2/block-renderer/remote-content-shortcode/remote-content' ) {
+		Remote_Content_Shortcode_Budget::reset();
+		$request = new WP_REST_Request( 'POST', $route );
+		$request->set_param( 'context', 'edit' ); $request->set_param( 'attributes', $attributes );
+		$response = rest_do_request( $request );
+		rcs_ab_assert( 200 === $response->get_status(), 'An author could not preview a block.' );
+		return $response->get_data();
+	};
+	rcs_ab_assert( array( 'rendered' ) === array_keys( $preview( $fixture_attrs ) ), 'A working preview reported a problem.' );
+	$data = $preview( array( 'selector' => '.missing' ) + $fixture_attrs );
+	rcs_ab_assert( '' === $data['rendered'] && 'selector_no_matches' === $data['rcs_code'] && str_contains( $data['rcs_message'], 'No matching content' ), 'An empty preview does not say why.' );
+	$private = array( 'url' => 'http://127.0.0.1/?token=private-marker' );
+	$data = $preview( $private + array( 'fallback' => '<b>Offline</b>' ) );
+	rcs_ab_assert( 'invalid_url' === $data['rcs_code'] && str_contains( $data['rendered'], 'This is your fallback content.' ) && str_ends_with( $data['rendered'], '<b>Offline</b>' ) && ! str_contains( wp_json_encode( $data ), 'private-marker' ), 'A fallback hid the problem, or the message disclosed an address.' );
+	rcs_ab_assert( '<b>Offline</b>' === $save( $private + array( 'fallback' => '<b>Offline</b>' ) ), 'Visitors received the editor message.' );
+	$data = $preview( array( 'find' => '/(/', 'replace' => 'x', 'fallback' => str_repeat( 'f', 4097 ) ) + $fixture_attrs );
+	rcs_ab_assert( '' === $data['rendered'] && 'invalid_fallback' === $data['rcs_code'], 'A refused setting was not explained.' );
+	register_block_type( 'rcs-test/other', array( 'api_version' => 3, 'render_callback' => static fn() => 'other' ) );
+	rcs_ab_assert( array( 'rendered' => 'other' ) === $preview( array(), '/wp/v2/block-renderer/rcs-test/other' ), 'Another block received this plugin\'s message.' );
+	unregister_block_type( 'rcs-test/other' );
+	// Malformed or error REST responses pass through explain_preview() untouched.
+	$req = new WP_REST_Request( 'POST', '/wp/v2/block-renderer/remote-content-shortcode/remote-content' );
+	$err = new WP_Error( 'rest_err' );
+	rcs_ab_assert( $err === Remote_Content_Shortcode_Block::explain_preview( $err, array(), $req ), 'WP_Error was altered by explain_preview().' );
+	$scalar = new WP_REST_Response( 'plain' );
+	rcs_ab_assert( 'plain' === Remote_Content_Shortcode_Block::explain_preview( $scalar, array(), $req )->get_data(), 'Non-array REST payload was altered.' );
+	RemoteContentShortcode::get_instance()->remote_content_shortcode( array( 'url' => 'file:///none' ) );
+	$empty_data = Remote_Content_Shortcode_Block::explain_preview( new WP_REST_Response( array() ), array(), $req )->get_data();
+	rcs_ab_assert( 'invalid_url' === ( $empty_data['rcs_code'] ?? '' ), 'Missing rendered key was not explained.' );
+} finally {
+	wp_set_current_user( $old_user );
+	require_once ABSPATH . 'wp-admin/includes/user.php';
+	wp_delete_user( $author );
+}
 wp_set_current_user( 0 );
 rcs_ab_assert( is_wp_error( Remote_Content_Shortcode_Admin::process_action( array( 'rcs_action' => 'test' ) ) ), 'Anonymous admin action accepted.' );
 rcs_ab_assert( is_wp_error( RemoteContentShortcode::get_instance()->diagnose( array() ) ), 'Anonymous diagnostics accepted.' );
@@ -50,6 +99,45 @@ $request = new WP_REST_Request( 'POST', '/wp/v2/block-renderer/remote-content-sh
 $request->set_param( 'context', 'edit' );
 $response = rest_do_request( $request );
 rcs_ab_assert( in_array( $response->get_status(), array( 401, 403 ), true ), 'Anonymous core block renderer accepted.' );
+$handle = 'remote-content-shortcode-remote-content-editor-script';
+$editor_data = static function () use ( $handle ) {
+	wp_scripts()->add_data( $handle, 'data', '' );
+	Remote_Content_Shortcode_Block::localize_editor();
+	preg_match( '/^var rcsBlockEditor = (.*);$/m', (string) wp_scripts()->get_data( $handle, 'data' ), $match );
+	return json_decode( $match[1] ?? '', true );
+};
+$credentials = static fn() => array( 'docs_api' => array( 'type' => 'constant' ), 'bad alias' => array(), 7 => array() );
+$broken = static fn() => 'malformed';
+$unsafe = static fn() => 'javascript:alert(1)';
+add_filter( 'remote_content_shortcode_credentials', $credentials );
+try {
+	$data = $editor_data();
+	rcs_ab_assert( array() === $data['aliases'] && '' === $data['toolsUrl'], 'Logged-out visitors received connection names or administrator links.' );
+	wp_set_current_user( 1 );
+	$data = $editor_data();
+	rcs_ab_assert( array( 'docs_api', '7' ) === $data['aliases'], 'The editor must suggest valid connection names only.' );
+	rcs_ab_assert( str_contains( $data['toolsUrl'], 'tools.php?page=remote-content-shortcode' ) && $data['showProHint'] && str_starts_with( $data['proUrl'], 'https://' ), 'Administrator editor links are missing.' );
+	add_filter( 'remote_content_shortcode_credentials', $broken, 99 );
+	add_filter( 'remote_content_shortcode_pro_url', $unsafe );
+	add_filter( 'remote_content_shortcode_show_pro_overview', '__return_false' );
+	$data = $editor_data();
+	rcs_ab_assert( array() === $data['aliases'] && '' === $data['proUrl'] && ! $data['showProHint'], 'Malformed filter values reached the editor.' );
+	add_filter( 'remote_content_shortcode_pro_url', '__return_empty_array', 20 );
+	rcs_ab_assert( '' === $editor_data()['proUrl'], 'A non-string Pro link reached the editor.' );
+	Remote_Content_Shortcode_Admin::assets( 'edit.php' );
+	rcs_ab_assert( ! wp_style_is( 'remote-content-shortcode-editor' ), 'Plugin styles loaded on another admin page.' );
+	Remote_Content_Shortcode_Admin::assets( 'tools_page_remote-content-shortcode' );
+	rcs_ab_assert( wp_style_is( 'remote-content-shortcode-editor' ), 'Plugin styles are missing from its own page.' );
+} finally {
+	remove_filter( 'remote_content_shortcode_credentials', $broken, 99 );
+	remove_filter( 'remote_content_shortcode_credentials', $credentials );
+	remove_filter( 'remote_content_shortcode_pro_url', $unsafe );
+	remove_filter( 'remote_content_shortcode_show_pro_overview', '__return_false' );
+	remove_filter( 'remote_content_shortcode_pro_url', '__return_empty_array', 20 );
+	wp_scripts()->add_data( $handle, 'data', '' );
+	wp_dequeue_style( 'remote-content-shortcode-editor' );
+	wp_set_current_user( 0 );
+}
 $subscriber = wp_insert_user( array( 'user_login' => 'rcs-test-' . wp_generate_uuid4(), 'user_pass' => wp_generate_password(), 'role' => 'subscriber' ) );
 rcs_ab_assert( ! is_wp_error( $subscriber ), 'Could not create subscriber fixture.' );
 try {

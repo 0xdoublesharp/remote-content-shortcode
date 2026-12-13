@@ -6,7 +6,8 @@
   "title": "Remote content",
   "category": "widgets",
   "icon": "download",
-  "description": "Embed public remote HTML with CSS selectors.",
+  "description": "Show all or part of another web page.",
+  "keywords": ["import", "embed", "html"],
   "textdomain": "remote-content-shortcode",
   "attributes": {
     "url": {"type":"string","default":""},
