@@ -31,7 +31,7 @@ python3 -B ../remote-content-shortcode-suite/tools/package.py \
   --pro-dir ../remote-content-shortcode-suite/plugins/pro \
   --output-dir /Volumes/Scratch/remote-content-shortcode/tmp/wordpress-local/packages
 python3 -B tools/wordpress/site.py install-pro \
-  /Volumes/Scratch/remote-content-shortcode/tmp/wordpress-local/packages/remote-content-shortcode-pro-2.0.zip
+  /Volumes/Scratch/remote-content-shortcode/tmp/wordpress-local/packages/remote-content-shortcode-pro-2.0.0.zip
 python3 -B tools/wordpress/site.py seed
 python3 -B tools/wordpress/site.py check
 ```
@@ -100,14 +100,13 @@ The sandbox product slug is `remote-content-shortcode-pro`, with basename
 `remote-content-shortcode-pro/remote-content-shortcode-pro.php`. It has no Stripe
 plans. Releases `2.0.1` and `2.0.2` add `RCS_LAB_RELEASE_MARKER`; `2.0.3` includes
 the expiry-status fix. These are sandbox fixtures. Entitle requires stable
-three-part release versions; the initial offline `2.0` package cannot be
-published unchanged as an Entitle release.
+three-part release versions. Use the current `2.0.0` package as the base.
 
 Build another test release from a separately packaged Pro ZIP:
 
 ```sh
 python3 -B tools/wordpress/build-test-release.py \
-  /Volumes/Scratch/remote-content-shortcode/tmp/wordpress-local/packages/remote-content-shortcode-pro-2.0.zip \
+  /Volumes/Scratch/remote-content-shortcode/tmp/wordpress-local/packages/remote-content-shortcode-pro-2.0.0.zip \
   2.0.4 /Volumes/Scratch/remote-content-shortcode/tmp/wordpress-local/packages/remote-content-shortcode-pro-2.0.4.zip
 ```
 
