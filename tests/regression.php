@@ -637,13 +637,20 @@ rcs_case( 'addresses that cannot work are removed, not broken', function () {
 		$GLOBALS['rcs_response'] = '<a href="javascript:void(0)">Menu</a><a href="java&#9;script:x">Tab</a><a href="data:text/html,x">Data</a><img src="data:image/gif;base64,R0lG" alt="a"><img alt="b" src="/b c.png">';
 		rcs_assert( '<a>Menu</a><a>Tab</a><a>Data</a><img alt="a"><img alt="b" src="https://example.com/b%20c.png">' === rcs_render(), 'an unusable address was rewritten: ' . rcs_render() );
 	} finally { remove_filter( 'remote_content_shortcode_resource_origins', $trust ); }
+	$GLOBALS['rcs_response'] = '<p data-a="1  2" data-wp-x="1" data-wp-y="2" title="b  c">a  b  </p><p data-b="1" data-wp-z="3">x</p>';
+	$out = rcs_render();
+	rcs_assert( str_contains( $out, 'title="b  c">a  b  </p>' ) && str_contains( $out, '<p data-b="1">' ) && ! preg_match( '~  (?:title|data)|" +>~', $out ), 'removed attributes left gaps or changed a value: ' . $out );
 	// KSES in WordPress 7.2 keeps the escaping of a value, so a scheme can stay encoded.
 	foreach ( array( '"javascript:x(\'1\')"', "'javascript:x'", 'javascript:x', '" JaVaScRiPt :x"', '"java&#115;cript:x"', '"javascript&colon;x"', '"&#x6a;avascript:x"', '"&#100;ata:text/html,x"', '"blob:x"' ) as $address ) {
 		Remote_Content_Shortcode_Budget::reset();
-		$GLOBALS['rcs_response'] = '<a title="t" href=' . $address . '>Link</a>';
-		rcs_assert( '<a title="t">Link</a>' === rcs_render(), 'an unsafe link survived: ' . rcs_render() );
-		$GLOBALS['rcs_response'] = '<q cite=' . $address . '>Quote</q>';
-		rcs_assert( ! preg_match( '/javascript|data:|blob:/i', html_entity_decode( rcs_render(), ENT_QUOTES | ENT_HTML5 ) ), 'an unsafe citation survived: ' . rcs_render() );
+		foreach ( array( 'href' => 'a', 'cite' => 'q' ) as $attribute => $name ) {
+			$GLOBALS['rcs_response'] = "<$name title=\"t\" $attribute=$address>Text</$name>";
+			$out = rcs_render();
+			$tag = new WP_HTML_Tag_Processor( $out );
+			rcs_assert( $tag->next_tag( $name ) && ! preg_match( '/^\s*(?:javascript|data|blob)\s*:/i', (string) $tag->get_attribute( $attribute ) ), 'an unsafe address survived: ' . $out );
+			// Before WordPress 7.2, KSES did not know this entity and made the address relative.
+			rcs_assert( 'cite' === $attribute || str_contains( $address, '&colon;' ) || '<a title="t">Text</a>' === $out, 'a link without a usable address kept it: ' . $out );
+		}
 	}
 	$GLOBALS['rcs_response'] = '<code>&lt;a href="javascript:x"&gt;</code>';
 	rcs_assert( str_contains( html_entity_decode( rcs_render() ), '<a href="javascript:x">' ), 'visible sample code was changed' );

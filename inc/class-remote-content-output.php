@@ -173,7 +173,8 @@ class Remote_Content_Shortcode_Output {
 				else { ++$resources; $processor->set_attribute( $attribute, $url ); }
 			}
 		}
-		return preg_replace( '~(?<! ) ++>~', '>', $processor->get_updated_html() );
+		// A removed attribute leaves its space behind. Quoted values keep theirs.
+		return preg_replace_callback( '~<[a-z][^<>]*? (?=[ >])[^<>]*+>~i', static fn( $tag ) => preg_replace( '~("[^"]*"|\'[^\']*\')| +(?=[ >])~', '$1', $tag[0] ), $processor->get_updated_html() );
 	}
 	private static function resource( $value, $base, $origins ) {
 		$value = str_replace( ' ', '%20', trim( $value ) );

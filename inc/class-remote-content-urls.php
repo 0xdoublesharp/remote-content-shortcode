@@ -32,12 +32,12 @@ class Remote_Content_Shortcode_URLs {
 			if ( ! $document->loadHTML( '<?xml encoding="UTF-8">' . $markup, self::OPTIONS ) ) { return new WP_Error( 'invalid_html' ); }
 			// libxml can report success after truncating an excessively deep document.
 			foreach ( libxml_get_errors() as $error ) { if ( LIBXML_ERR_FATAL === $error->level ) { return new WP_Error( 'invalid_html' ); } }
-			$elements = $document->getElementsByTagName( '*' );
-			if ( $elements->length > 20000 ) { return new WP_Error( 'html_too_complex' ); }
-			$remove = array();
+			// Query once: a list from getElementsByTagName() is live, and reading all of it takes longer than the rest together.
+			$xpath = new DOMXPath( $document );
+			if ( $xpath->evaluate( 'count(//*)' ) > 20000 ) { return new WP_Error( 'html_too_complex' ); }
+			foreach ( $xpath->query( '//base' ) as $node ) { $node->parentNode->removeChild( $node ); }
 			$output_budget = strlen( $html );
-			foreach ( $elements as $element ) {
-				if ( 'base' === strtolower( $element->tagName ) ) { $remove[] = $element; continue; }
+			foreach ( $xpath->query( '//*[@href or @src or @poster or @cite or @srcset]' ) as $element ) {
 				foreach ( array( 'href', 'src', 'poster', 'cite', 'srcset' ) as $attribute ) {
 					if ( ! $element->hasAttribute( $attribute ) ) { continue; }
 					$value = $element->getAttribute( $attribute );
@@ -49,7 +49,6 @@ class Remote_Content_Shortcode_URLs {
 					}
 				}
 			}
-			foreach ( $remove as $node ) { $node->parentNode->removeChild( $node ); }
 			$output = '';
 			$body = $document->getElementsByTagName( 'body' )->item( 0 );
 			if ( ! $body ) { return new WP_Error( 'invalid_html' ); }
