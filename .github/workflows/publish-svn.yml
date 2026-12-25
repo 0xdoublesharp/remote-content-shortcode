@@ -62,14 +62,14 @@ jobs:
       - name: Build the release ZIP in Docker
         run: |
           mkdir -p "$RUNNER_TEMP/rcs-release"
-          timeout 120 docker pull wordpress:cli-php8.2@sha256:be56991798a70b0491f406f0a088ec3f12b5cb915ab6949dced0d9052861265b
+          timeout 120 docker pull wordpress:cli-php8.2@sha256:37143993f895ab1f081fd95155013e2eacdd8614cd6cbb9324f0a1ee2e63e9d2
           timeout 30 docker run --rm --user "$(id -u):$(id -g)" \
             -e GITHUB_ACTIONS=true -e RUNNER_TEMP=/build -e HOME=/tmp -e TMPDIR=/tmp \
             -v "$GITHUB_WORKSPACE:/source:ro" -v "$RUNNER_TEMP/rcs-release:/build" \
             --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
             --tmpfs /tmp:rw,nosuid,nodev,size=16m --ulimit cpu=20:20 --ulimit fsize=8388608:8388608 \
             --memory 192m --memory-swap 192m --cpus 1 --pids-limit 16 \
-            --entrypoint php wordpress:cli-php8.2@sha256:be56991798a70b0491f406f0a088ec3f12b5cb915ab6949dced0d9052861265b \
+            --entrypoint php wordpress:cli-php8.2@sha256:37143993f895ab1f081fd95155013e2eacdd8614cd6cbb9324f0a1ee2e63e9d2 \
             /source/tools/package.php /build/plugin.zip
           python3 tools/verify-package.py "$RUNNER_TEMP/rcs-release/plugin.zip"
           unzip -q "$RUNNER_TEMP/rcs-release/plugin.zip" -d "$RUNNER_TEMP/rcs-release"
