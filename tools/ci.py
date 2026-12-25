@@ -39,9 +39,9 @@ WORK = BASE / 'tmp' / ('ci-' + secrets.token_hex(4))
 REPORTS.mkdir(parents=True, exist_ok=True)
 WORK.mkdir(parents=True)
 os.environ['TMPDIR'] = str(WORK)
-WORDPRESS = os.environ.get('RCS_WORDPRESS_VERSION', '7.1.3')
+WORDPRESS = os.environ.get('RCS_WORDPRESS_VERSION', '7.2')
 PHP = os.environ.get('RCS_PHP_VERSION', '8.2')
-if PHP not in ('8.2', '8.5') or WORDPRESS not in ('6.6', '7.1.3'):
+if PHP not in ('8.2', '8.5') or WORDPRESS not in ('6.6', '7.2'):
     sys.exit('Use one of the WordPress/PHP versions configured in validate.yml.')
 IMAGE = os.environ.get('RCS_TEST_IMAGE', 'wordpress:cli-php' + PHP)
 PREFIX = 'remote-content-ci-' + secrets.token_hex(4)
@@ -153,7 +153,7 @@ try:
                 '__pycache__', '*.pyc', '.env', '.env.*', '.git', '.svn', 'node_modules'))
         else:
             shutil.copy2(source, SOURCE / name)
-    for image in (IMAGE, 'mariadb:10.6.19', 'python:3.13-alpine'):
+    for image in (IMAGE, 'mariadb:10.6.28', 'python:3.13-alpine'):
         probe = subprocess.run(['docker', 'image', 'inspect', image], capture_output=True, timeout=10)
         if probe.returncode:
             command(['docker', 'pull', image], timeout=120)
@@ -191,7 +191,7 @@ try:
     command(['docker', 'run', '-d', '--name', database, '--network', NETWORK, '--ip', '11.231.47.20',
              '--tmpfs', '/var/lib/mysql:rw,size=' + ('512m' if PRO_COVERAGE else '256m'), '-e', 'MARIADB_ROOT_PASSWORD=rcs-disposable-root',
              '-e', 'MARIADB_DATABASE=wordpress', '-e', 'MARIADB_USER=wordpress',
-             '-e', 'MARIADB_PASSWORD=rcs-disposable-db', 'mariadb:10.6.19'])
+             '-e', 'MARIADB_PASSWORD=rcs-disposable-db', 'mariadb:10.6.28'])
     deadline = time.monotonic() + 45
     while True:
         ready = subprocess.run(['docker', 'exec', database, 'mariadb-admin', 'ping', '-h', '127.0.0.1',
