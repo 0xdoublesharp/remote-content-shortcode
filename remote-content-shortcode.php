@@ -42,6 +42,7 @@ if ( ! class_exists( 'RemoteContentShortcode' ) ) {
 		private const MAX_BYTES = 1048576;
 		/** The forms WordPress uses for an ampersand in saved content. */
 		private const AMPERSANDS = array( '&amp;', '&#038;', '&#38;' );
+		private const ENTITIES = array( '&' => '&amp;', '<' => '&lt;', '>' => '&gt;', '"' => '&quot;', "'" => '&#039;' );
 		private $last_result = array( 'error_code' => '' );
 
 		private function __construct() {}
@@ -95,21 +96,55 @@ if ( ! class_exists( 'RemoteContentShortcode' ) ) {
 			add_filter( 'syntaxhighlighter_htmlresult', array( $this, 'process_shortcodes_in_syntaxhighlighter' ) );
 			add_filter( 'the_content', array( $this, 'protect_shortcodes' ), 9 );
 			add_filter( 'widget_text_content', array( $this, 'protect_shortcodes' ), 9 );
+			add_filter( 'widget_block_content', array( $this, 'protect_shortcodes' ), 9 );
+			add_filter( 'register_block_type_args', array( $this, 'protect_shortcode_block' ), 10, 2 );
+		}
+
+		/** The Shortcode block adds paragraphs and line breaks to its text before any content filter runs. */
+		public function protect_shortcode_block( $args, $name ) {
+			$render = $args['render_callback'] ?? null;
+			if ( 'core/shortcode' === $name && is_callable( $render ) ) {
+				$args['render_callback'] = fn( $attributes, $content, $block = null ) => $render( $attributes, $this->protect_shortcodes( $content ), $block );
+			}
+			return $args;
 		}
 
 		/**
 		 * WordPress adds <br /> to a shortcode that spans lines and curls the quotes of one that
 		 * contains a bare ">", as in "main > p". WordPress 7 also turns the address of a shortcode
-		 * pasted as text into a link. Each of these loses the attributes.
+		 * pasted as text into a link. Each of these loses the attributes. An unpaired "<", as in
+		 * "(?<=Price)", hides the rest of the tag, and a POST body gets both the <br /> and the quotes.
 		 */
 		public function protect_shortcodes( $content ) {
 			if ( ! is_string( $content ) || ! str_contains( $content, '[remote_content' ) ) { return $content; }
-			$result = preg_replace_callback( '~\[remote_content(?=[\s<])[^\[\]]*\](?:</a>)?~', static function ( $tag ) {
-				$tag = str_replace( array( "<br />\r\n", "<br />\n", "\r\n", "\n" ), ' ', $tag[0] );
+			$result = preg_replace_callback( '~(\[?)(\[remote_content(?=[\s<])[^\[\]]*\](?:</a>)?)(?:([^\[]*+(?:\[(?!/?remote_content\b)[^\[]*+)*+)\[/remote_content\])?~', static function ( $match ) {
+				$tag = str_replace( array( "<br />\r\n", "<br />\n", "\r\n", "\n" ), ' ', $match[2] );
 				$tag = preg_replace( '~(\surl=["\'](?:&quot;)?)<a\s[^<>]*>([^<]*)</a>~', '$1$2', $tag );
-				return preg_replace_callback( '/\s(?:selector|remove)=(?:"[^"]*"|\'[^\']*\')/', static fn( $attribute ) => str_replace( '>', '&gt;', $attribute[0] ), $tag );
+				$tag = preg_replace_callback( '/\s(?:selector|remove)=(?:"[^"]*"|\'[^\']*\')/', static fn( $attribute ) => str_replace( '>', '&gt;', $attribute[0] ), $tag );
+				$body = $match[3] ?? null;
+				// "[[remote_content]]" shows the shortcode as text, so keep that readable.
+				$encoded = '' === $match[1] ? self::encode_shortcode( $tag, $body ) : null;
+				return $match[1] . ( $encoded ?? $tag . ( null === $body ? '' : $body . '[/remote_content]' ) );
 			}, $content );
 			return is_string( $result ) ? $result : $content;
+		}
+
+		/** Encode a tag as the Builder does if WordPress would damage it, or return null. Every value decodes to what the author wrote. */
+		private static function encode_shortcode( $tag, $body ) {
+			if ( ! preg_match( '~^\[remote_content((?:\s+[\w-]+\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s"\'<>\]]+))+)(\s*/?\](?:</a>)?)$~D', $tag, $parts ) ) { return null; }
+			$attributes = $parts[1];
+			$post = null !== $body && '' !== $body && ! str_contains( strtok( $parts[2], ']' ), '/' ) && preg_match( '/\smethod\s*=\s*["\']?(?:&quot;)?post\b/i', $attributes );
+			// WordPress leaves inline elements in an attribute alone, but moves block elements and unpaired brackets.
+			if ( ! $post && false === strpbrk( preg_replace( '~</?(?:a|abbr|b|code|em|i|span|strong)(?=[\s>])[^<>]*>~i', '', $attributes ), '<>' ) ) { return null; }
+			if ( ! preg_match( '/\sdecode_atts\s*=\s*["\']?(?:&quot;)?true\b/i', $attributes ) ) {
+				$attributes = ' decode_atts="true"' . preg_replace_callback( '/=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s"\']+))/', static function ( $value ) {
+					return '="&quot;' . strtr( $value[3] ?? $value[2] ?? $value[1], self::ENTITIES ) . '&quot;"';
+				}, preg_replace( '/\sdecode_atts\s*=\s*(?:"[^"]*"|\'[^\']*\'|\S+)/i', '', $attributes ) );
+			}
+			if ( $post ) {
+				$attributes .= ' body="&quot;' . strtr( $body, self::ENTITIES + array( '\\' => '&#92;', '[' => '&#91;', ']' => '&#93;', "\r\n" => '&#10;', "\n" => '&#10;' ) ) . '&quot;"';
+			}
+			return '[remote_content' . $attributes . $parts[2] . ( $post || null === $body ? '' : $body . '[/remote_content]' );
 		}
 
 		public function process_shortcodes_in_syntaxhighlighter( $content ) {
@@ -181,25 +216,37 @@ if ( ! class_exists( 'RemoteContentShortcode' ) ) {
 		public function fetch_source( $attributes, $content = null, $content_filters = true ) {
 			$atts = $this->normalize_attributes( $attributes );
 			if ( is_wp_error( $atts ) ) { return $atts; }
-			$atts = $this->attributes( $atts );
+			$request = $this->prepare( $this->attributes( $atts ), $content, $content_filters );
+			return is_wp_error( $request ) ? $request : $this->request( ...$request );
+		}
+
+		/** Check the settings and build the request as its URL and arguments. $url is set once it is valid, so errors can name it. */
+		private function prepare( $atts, $content, $filters, &$url = '', $render = false ) {
+			$url = '';
 			$method = strtoupper( (string) $atts['method'] );
 			if ( ! in_array( $method, array( 'GET', 'POST' ), true ) ) { return new WP_Error( 'invalid_method' ); }
-			$url = $content_filters ? $this->forward_params( str_replace( self::AMPERSANDS, '&', (string) $atts['url'] ), (string) $atts['params'] ) : (string) $atts['url'];
-			if ( is_wp_error( $url ) ) { return $url; }
-			$url = $this->canonical_url( $content_filters ? apply_filters( 'remote_content_shortcode_url', $url ) : $url );
+			$target = (string) $atts['url'];
+			if ( $filters ) {
+				$target = $this->forward_params( str_replace( self::AMPERSANDS, '&', $target ), (string) $atts['params'] );
+				if ( is_wp_error( $target ) ) { return $target; }
+				$target = apply_filters( 'remote_content_shortcode_url', $target );
+			}
+			$url = $this->canonical_url( $target );
 			if ( '' === $url ) { return new WP_Error( 'invalid_url' ); }
-			$content = null === $content || '' === $content ? $atts['body'] : $content;
-			$body = $content_filters ? apply_filters( 'remote_content_shortcode_postfields', $content, $url ) : $content;
+			// A stored POST is replayed by previews, public visits and REST. Only trusted code can grant repeat-safe rendering.
+			if ( $render && 'POST' === $method && true !== apply_filters( 'remote_content_shortcode_allow_post_render', false, $url, (string) $atts['userpwd'] ) ) { return new WP_Error( 'post_render_not_allowed' ); }
+			$body = 'POST' === $method && ( null === $content || '' === $content ) ? (string) $atts['body'] : $content;
+			if ( $filters ) { $body = apply_filters( 'remote_content_shortcode_postfields', $body, $url ); }
 			if ( null !== $body && ! is_string( $body ) ) { return new WP_Error( 'invalid_post_body' ); }
 			if ( strlen( (string) $body ) > self::MAX_BYTES ) { return new WP_Error( 'post_body_too_large' ); }
 			$args = array( 'method' => $method, 'timeout' => max( 1, min( 30, (int) $atts['timeout'] ) ), 'sslverify' => true, 'redirection' => 0, 'limit_response_size' => self::MAX_BYTES, 'cookies' => array() );
 			if ( 'POST' === $method ) { $args['body'] = (string) $body; }
-			if ( '' !== (string) $atts['userpwd'] ) {
-				$headers = $this->credential( (string) $atts['userpwd'], $url, $method );
+			if ( '' !== $atts['userpwd'] ) {
+				$headers = $this->credential( $atts['userpwd'], $url, $method );
 				if ( is_wp_error( $headers ) ) { return $headers; }
 				$args['headers'] = $headers;
 			}
-			return $this->request( $url, $args );
+			return array( $url, $args );
 		}
 
 		/** Render a previously verified response through the same bounded output pipeline. */
@@ -244,50 +291,11 @@ if ( ! class_exists( 'RemoteContentShortcode' ) ) {
 		private function render_shortcode( $atts, $content ) {
 			if ( is_wp_error( $atts ) ) { return $this->fail( $atts ); }
 			$atts = $this->attributes( $atts );
-			$method = strtoupper( (string) $atts['method'] );
-			if ( ! in_array( $method, array( 'GET', 'POST' ), true ) ) {
-				return $this->fail( 'invalid_method' );
-			}
-			$url = str_replace( self::AMPERSANDS, '&', (string) $atts['url'] );
-			$url = $this->forward_params( $url, (string) $atts['params'] );
-			if ( is_wp_error( $url ) ) {
-				return $this->fail( $url );
-			}
-			$url = apply_filters( 'remote_content_shortcode_url', $url );
-			$url = $this->canonical_url( $url );
-			if ( '' === $url ) {
-				return $this->fail( 'invalid_url' );
-			}
-			// A stored POST is replayed by previews, public visits and REST. Only trusted code can grant repeat-safe rendering.
-			if ( 'POST' === $method && true !== apply_filters( 'remote_content_shortcode_allow_post_render', false, $url, (string) $atts['userpwd'] ) ) { return $this->fail( 'post_render_not_allowed', $url ); }
-			if ( 'POST' === $method && ( null === $content || '' === $content ) && '' !== $atts['body'] ) { $content = $atts['body']; }
-			$body = apply_filters( 'remote_content_shortcode_postfields', $content, $url );
-			if ( null !== $body && ! is_string( $body ) ) {
-				return $this->fail( 'invalid_post_body', $url );
-			}
-			if ( strlen( (string) $body ) > self::MAX_BYTES ) {
-				return $this->fail( 'post_body_too_large', $url );
-			}
-			$args = array(
-				'method' => $method,
-				'timeout' => max( 1, min( 30, (int) $atts['timeout'] ) ),
-				'sslverify' => true,
-				'redirection' => 0,
-				'limit_response_size' => self::MAX_BYTES,
-				'cookies' => array(),
-			);
-			if ( 'POST' === $method ) {
-				$args['body'] = (string) $body;
-			}
-			if ( '' !== (string) $atts['userpwd'] ) {
-				$credential = $this->credential( (string) $atts['userpwd'], $url, $method );
-				if ( is_wp_error( $credential ) ) {
-					return $this->fail( $credential, $url );
-				}
-				$args['headers'] = $credential;
-			}
+			$request = $this->prepare( $atts, $content, true, $url, true );
+			if ( is_wp_error( $request ) ) { return $this->fail( $request, $url ); }
+			$args = $request[1];
 			// Cache raw public GET responses only. All transformations and output filters run on every render.
-			$cacheable = 'true' === $atts['cache'] && 'GET' === $method && empty( $args['headers'] );
+			$cacheable = 'true' === $atts['cache'] && 'GET' === $args['method'] && empty( $args['headers'] );
 			$visitor = 0 === get_current_user_id();
 			// Signed-in page views show the visitors' copy but never store one, so they and editor previews cannot evict it.
 			$cache = $cacheable && ( $visitor || ( ! is_admin() && ! wp_is_rest_endpoint() && ! is_preview() ) );
@@ -314,10 +322,15 @@ if ( ! class_exists( 'RemoteContentShortcode' ) ) {
 		}
 
 		private function transform_response( $response, $atts, $url, $preserve_markup = false ) {
-			$effective_url = $response['url'];
+			$base = $response['url'];
 			if ( 'stale' !== $this->last_result['cache_status'] ) { $this->last_result['http_status'] = $response['status'] ?? 200; }
 			$this->last_result['content_type'] = $this->media_type( $response['content_type'] ?? '' );
 			$response = $response['body'];
+			// Selecting part of the page drops its base element, so read that first.
+			if ( false !== stripos( $response, '<base' ) ) {
+				require_once __DIR__ . '/inc/class-remote-content-urls.php';
+				$base = Remote_Content_Shortcode_URLs::base( $response, $base );
+			}
 			if ( $atts['selector'] || $atts['remove'] ) {
 				$response = apply_filters( 'remote_content_shortcode_phpQuery', $response, $url, $atts['selector'], $atts['remove'] );
 				if ( ! is_string( $response ) || strlen( $response ) > self::MAX_BYTES || strlen( (string) $atts['selector'] ) > 2048 || strlen( (string) $atts['remove'] ) > 2048 ) {
@@ -347,7 +360,7 @@ if ( ! class_exists( 'RemoteContentShortcode' ) ) {
 			}
 			if ( 'true' === $atts['rewrite_urls'] ) {
 				require_once __DIR__ . '/inc/class-remote-content-urls.php';
-				$response = Remote_Content_Shortcode_URLs::rewrite( $response, $effective_url );
+				$response = Remote_Content_Shortcode_URLs::rewrite( $response, $base );
 				if ( is_wp_error( $response ) ) { return $this->fail( $response, $url ); }
 			}
 			if ( 'true' === $atts['strip_tags'] ) {
@@ -357,7 +370,7 @@ if ( ! class_exists( 'RemoteContentShortcode' ) ) {
 				$response = htmlentities( $response, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8' );
 			}
 			$response = apply_filters( 'remote_content_shortcode_return', $response, $url );
-			$response = Remote_Content_Shortcode_Output::sanitize( $response, $effective_url, $preserve_markup );
+			$response = Remote_Content_Shortcode_Output::sanitize( $response, $base, $preserve_markup );
 			return is_wp_error( $response ) ? $this->fail( $response, $url ) : $response;
 		}
 
@@ -440,6 +453,7 @@ if ( ! class_exists( 'RemoteContentShortcode' ) ) {
 		}
 
 		private function request( $url, $args, $cache = null ) {
+			$full = microtime( true ) + $args['timeout'];
 			$deadline = Remote_Content_Shortcode_Budget::fetch( $args['timeout'] );
 			if ( false === $deadline || $deadline <= microtime( true ) ) { return new WP_Error( 'request_budget_exceeded' ); }
 			$key = hash( 'sha256', wp_json_encode( array( $url, $args ) ) );
@@ -466,7 +480,9 @@ if ( ! class_exists( 'RemoteContentShortcode' ) ) {
 					}
 				}
 				$response = $this->request_until( $url, $args, $deadline );
-				if ( is_array( $cache ) ) { Remote_Content_Shortcode_Cache::set( $cache[0], $response, is_wp_error( $response ) ? min( 60, $cache[1] ) : $cache[1], $cache[2], hash( 'sha256', $url ) ); }
+				// A page that ran out of its own time says nothing about the source, so let the next visitor try it.
+				$cut_short = $deadline < $full && is_wp_error( $response ) && 'request_timeout' === $response->get_error_code();
+				if ( is_array( $cache ) && ! $cut_short ) { Remote_Content_Shortcode_Cache::set( $cache[0], $response, is_wp_error( $response ) ? min( 60, $cache[1] ) : $cache[1], $cache[2], hash( 'sha256', $url ) ); }
 				return $response;
 			} finally { Remote_Content_Shortcode_Cache::release_fetch( $lease ); }
 		}

@@ -46,6 +46,10 @@ try {
 	echo "PASS alias chains and address counts are bounded\n";
 	$exchange = new ReflectionMethod( Remote_Content_Shortcode_DNS::class, 'exchange' );
 	if ( false !== $exchange->invoke( null, '127.0.0.1', 'query', microtime( true ) - 1, false ) || false !== $exchange->invoke( null, '2001:db8::1', 'query', microtime( true ) + 0.2, false ) ) { throw new RuntimeException( 'An expired deadline or unreachable resolver returned data.' ); }
+	$start = microtime( true );
+	$reply = $query->invoke( null, 'lost-packet.rcs.test', 1, '127.0.0.1', $start + 8 );
+	if ( array( 'lost-packet.rcs.test' => array( '8.8.8.8' ) ) !== ( $reply['addresses'] ?? null ) || microtime( true ) - $start > 2 ) { throw new RuntimeException( 'A lost DNS packet used up the request.' ); }
+	echo "PASS a lost DNS packet is sent again\n";
 	echo "PASS an expired deadline and an unreachable resolver return no data\n";
 	$codes = array(); $calls = 0;
 	add_action( 'remote_content_shortcode_error', static function ( $e ) use ( &$codes ) { $codes[] = $e->get_error_code(); } );

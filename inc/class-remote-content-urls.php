@@ -5,6 +5,19 @@ class Remote_Content_Shortcode_URLs {
 	/** The last option is libxml's HTML_PARSE_IGNORE_ENC: the text is UTF-8 by now, whatever its own meta element says. */
 	private const OPTIONS = LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING | 2097152;
 
+	/** Where relative addresses start. A base element counts only within the source's own origin. */
+	public static function base( $html, $effective_url ) {
+		$processor = new WP_HTML_Tag_Processor( $html );
+		while ( $processor->next_tag( 'base' ) ) {
+			$href = $processor->get_attribute( 'href' );
+			if ( ! is_string( $href ) ) { continue; }
+			$base = (string) self::resolve( $href, $effective_url );
+			$origin = static fn( $url ) => array_intersect_key( (array) wp_parse_url( $url ), array( 'scheme' => 0, 'host' => 0, 'port' => 0 ) );
+			return $origin( $base ) === $origin( $effective_url ) ? $base : $effective_url;
+		}
+		return $effective_url;
+	}
+
 	public static function rewrite( $html, $effective_url ) {
 		if ( ! is_string( $html ) || strlen( $html ) > 1048576 || substr_count( $html, '<' ) > 20000 ) { return new WP_Error( 'html_too_complex' ); }
 		if ( ! is_string( $effective_url ) || strlen( $effective_url ) > 8192 || ! self::http_url( $effective_url ) ) { return new WP_Error( 'invalid_url_base' ); }

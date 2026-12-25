@@ -28,7 +28,7 @@ $replies = array(
 	'alias-chain.rcs.test'     => array( 9, $chain ),
 	'too-many-addresses.rcs.test' => array( 65, $addresses ),
 );
-stream_set_timeout( $socket, 8 ); echo "READY\n"; fflush( STDOUT );
+$lost = 0; stream_set_timeout( $socket, 8 ); echo "READY\n"; fflush( STDOUT );
 for ( $request = 0; $request < 512; ++$request ) {
 	$read = array( $socket, $tcp ); $write = array(); $except = array();
 	if ( ! stream_select( $read, $write, $except, 8 ) ) { break; }
@@ -44,6 +44,7 @@ for ( $request = 0; $request < 512; ++$request ) {
 		$size = ord( $query[ $offset++ ] ); $labels[] = substr( $query, $offset, $size ); $offset += $size;
 	}
 	$name = implode( '.', $labels ); $type = unpack( 'n', substr( $query, $offset + 1, 2 ) )[1];
+	if ( 'lost-packet.rcs.test' === $name && 1 === ++$lost ) { continue; }
 	if ( 'timeout.rcs.test' === $name ) { usleep( 1500000 ); }
 	$address = 'private.rcs.test' === $name ? '127.0.0.1' : '8.8.8.8';
 	if ( 28 === $type && in_array( $name, array( 'mixed-stack.rcs.test', 'dual-stack.rcs.test', 'ipv6-only.rcs.test' ), true ) ) { $address = 'mixed-stack.rcs.test' === $name ? '::1' : '2606:4700:4700::1111'; }

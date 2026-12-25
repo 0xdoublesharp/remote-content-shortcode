@@ -395,6 +395,45 @@ rcs_case( 'child selectors and shortcodes on several lines survive WordPress for
 	}
 	rcs_assert( null === RemoteContentShortcode::get_instance()->protect_shortcodes( null ), 'a malformed content filter was not passed on' );
 } );
+rcs_case( 'every attribute and POST body reaches the import as the author wrote it', function () {
+	add_filter( 'remote_content_shortcode_allow_post_render', '__return_true' );
+	$GLOBALS['rcs_response'] = '<main>Price -> 42</main>';
+	$places = array(
+		'Classic editor' => static fn( $code ) => apply_filters( 'the_content', $code ),
+		'Shortcode block' => static fn( $code ) => apply_filters( 'the_content', "<!-- wp:shortcode -->\n$code\n<!-- /wp:shortcode -->" ),
+		'nested Shortcode block' => static fn( $code ) => apply_filters( 'the_content', "<!-- wp:group -->\n<div class=\"wp-block-group\"><!-- wp:shortcode -->\n$code\n<!-- /wp:shortcode --></div>\n<!-- /wp:group -->" ),
+		'Text widget' => static fn( $code ) => apply_filters( 'widget_text_content', $code ),
+		'Block widget' => static fn( $code ) => apply_filters( 'widget_block_content', "<!-- wp:shortcode -->\n$code\n<!-- /wp:shortcode -->" ),
+	);
+	$tag = '[remote_content url="https://example.com/content" cache=false';
+	foreach ( array(
+		$tag . ' find="~ -> ~" replace=": "]' => 'Price: 42', $tag . ' find="~42~" replace="43 > 42"/]' => '43 &gt; 42', $tag . ' find="~(?<=Price)~" replace="!"]' => 'Price! ',
+		$tag . " find=\"~42~\" replace='<p>\"One\"</p>']" => '<p>"One"</p>', $tag . ' find="~42~" replace="&amp;lt; > 1"]' => '&amp;lt; &gt; 1',
+		$tag . ' selector=".none" fallback="<p>None</p>"]' => '<p>None</p>', "[remote_content\n url=\"https://example.com/content\"\n cache=\"false\"]" => 'Price',
+		$tag . ' decode_atts="false" find="~42~" replace="a > b"]' => 'a &gt; b', $tag . ' replace="a > b"][/remote_content]' => 'Price', $tag . ' fallback="a > b"]ignored[/remote_content]' => 'Price',
+	) as $code => $expected ) {
+		foreach ( $places as $place => $render ) {
+			Remote_Content_Shortcode_Budget::reset();
+			$out = $render( $code );
+			rcs_assert( str_contains( $out, $expected ) && ! str_contains( $out, 'remote_content' ) && ! str_contains( $out, 'ignored' ), "$place changed $code into $out" );
+		}
+	}
+	$encoded = '[remote_content decode_atts="true" url="&quot;https://example.com/content&quot;" method="&quot;POST&quot;" cache="&quot;false&quot;"]';
+	foreach ( array( $tag . ' method="post"]', $encoded ) as $open ) {
+		foreach ( array( '{"it\'s": [1, "a -- b"]}', "{\n\"q\": \"c\\d\"\n\n}", 'a=1&b=<b>2</b>' ) as $body ) {
+			foreach ( $places as $place => $render ) {
+				Remote_Content_Shortcode_Budget::reset();
+				$GLOBALS['rcs_requests'] = array();
+				$render( $open . $body . '[/remote_content]' );
+				rcs_assert( $body === ( $GLOBALS['rcs_requests'][0]['args']['body'] ?? null ), "$place sent " . wp_json_encode( $GLOBALS['rcs_requests'][0]['args']['body'] ?? null ) );
+			}
+		}
+	}
+	$example = '[' . $tag . ' replace="a > b"]]';
+	rcs_assert( $example === RemoteContentShortcode::get_instance()->protect_shortcodes( $example ), 'an example shown as text was encoded' );
+	$other = array( 'render_callback' => 'strtoupper' );
+	rcs_assert( $other === RemoteContentShortcode::get_instance()->protect_shortcode_block( $other, 'core/html' ), 'another block was changed' );
+} );
 rcs_case( 'a shortcode pasted as text works although WordPress turned its address into a link', function () {
 	$GLOBALS['rcs_response'] = '<main><p>Kept</p></main><p>Other</p>';
 	$link = static fn( $href, $text ) => '<a href="' . $href . '">' . $text . '</a>';
@@ -475,6 +514,62 @@ rcs_case( 'code, comments and the document head are not shown as text', function
 	rcs_assert( '<p>Text</p>' === rcs_render(), 'an unfinished script was shown' );
 	$GLOBALS['rcs_response'] = '<p>Keep</p><template><template>A</template><p>Hidden</p></template><p>After</p><template><p>Unclosed</p>';
 	rcs_assert( '<p>Keep</p><p>After</p>' === rcs_render(), 'nested or unclosed template content leaked: ' . rcs_render() );
+	foreach ( array(
+		'<title>Hidden</title><p>Text</p>', '<svg><title>Hidden</title></svg><p>Text</p>', '<svg><title/></svg><p>Text</p>', '<iframe src="/x">Hidden</iframe><p>Text</p>', '<iframe src="/x"/><p>Text</p>',
+		'<noembed><p>Hidden</p></noembed><p>Text</p>', '<noframes><p>Hidden</p></noframes><p>Text</p>', '<iframe src="/x"><p>Text</p>',
+	) as $html ) {
+		Remote_Content_Shortcode_Budget::reset();
+		$GLOBALS['rcs_response'] = $html;
+		rcs_assert( '<p>Text</p>' === rcs_render() && 'Text' === trim( rcs_render( array( 'strip_tags' => 'true' ) ) ), 'hidden text was shown or the page was lost: ' . $html . ' became ' . rcs_render() );
+	}
+} );
+rcs_case( 'a site that allows iframes keeps imported ones from trusted origins', function () {
+	add_filter( 'wp_kses_allowed_html', $allow = static fn( $tags ) => $tags + array( 'iframe' => array( 'src' => true ) ) );
+	add_filter( 'remote_content_shortcode_resource_origins', $trust = static fn() => array( 'https://video.example.com' ) );
+	try {
+		$GLOBALS['rcs_response'] = '<iframe src="https://video.example.com/1"></iframe><iframe src="https://evil.test/"></iframe><p>Text</p>';
+		rcs_assert( '<iframe src="https://video.example.com/1"></iframe><iframe></iframe><p>Text</p>' === rcs_render(), 'an allowed iframe was lost: ' . rcs_render() );
+	} finally { remove_filter( 'wp_kses_allowed_html', $allow ); remove_filter( 'remote_content_shortcode_resource_origins', $trust ); }
+} );
+rcs_case( 'noscript tags and malformed drawings do not hide the rest of the page', function () {
+	foreach ( array( '<noscript><i>In</i></noscript>', '<svg viewBox="0 0 1 1"><path d="M0 0"><i>In</i></svg>', '<svg><foreignObject><i>In</i></foreignObject></svg>' ) as $html ) {
+		$GLOBALS['rcs_response'] = '<p>Before</p>' . $html . '<p>After</p>';
+		rcs_assert( '<p>Before</p><i>In</i><p>After</p>' === rcs_render(), 'the page was cut short: ' . rcs_render() );
+	}
+} );
+rcs_case( 'a page that spent its own time does not report the source as down', function () {
+	$deadline = new ReflectionProperty( Remote_Content_Shortcode_Budget::class, 'deadline' );
+	$atts = array( 'cache' => 'true', 'timeout' => 10 );
+	$GLOBALS['rcs_response'] = new WP_Error( 'http_request_failed', 'cURL error 28: Operation timed out' );
+	$deadline->setValue( null, microtime( true ) + 2 );
+	rcs_assert( '' === rcs_render( $atts ) && 'request_timeout' === RemoteContentShortcode::get_instance()->last_error(), 'the late import did not time out' );
+	Remote_Content_Shortcode_Budget::reset();
+	$GLOBALS['rcs_response'] = '<p>Healthy</p>';
+	rcs_assert( '<p>Healthy</p>' === rcs_render( $atts ), 'the next visitor was served the timeout of another page' );
+	// A source that uses its full time is remembered, so visitors do not queue behind it.
+	$atts['url'] = 'https://example.com/slow';
+	$GLOBALS['rcs_response'] = new WP_Error( 'http_request_failed', 'cURL error 28: Operation timed out' );
+	rcs_render( $atts );
+	$requests = count( $GLOBALS['rcs_requests'] );
+	rcs_render( $atts );
+	rcs_assert( $requests === count( $GLOBALS['rcs_requests'] ), 'a slow source was asked again at once' );
+} );
+rcs_case( 'relative addresses follow the base element of the source', function () {
+	$rewrite = array( 'rewrite_urls' => 'true', 'selector' => 'a' );
+	foreach ( array(
+		'<base href="/root/">' => 'https://example.com/root/next', '<base target="_blank"><base href="/a/"><base href="/b/">' => 'https://example.com/a/next',
+		'<base href="https://evil.test/">' => 'https://example.com/next', '<base href="http://example.com/x/">' => 'https://example.com/next', '<base href="#x">' => 'https://example.com/next', '<base>' => 'https://example.com/next',
+		'<!-- <base href="/no/"> -->' => 'https://example.com/next',
+	) as $base => $expected ) {
+		Remote_Content_Shortcode_Budget::reset();
+		$GLOBALS['rcs_response'] = '<html><head>' . $base . '</head><body><a href="next">Next</a></body></html>';
+		rcs_assert( '<a href="' . $expected . '">Next</a>' === rcs_render( $rewrite ), $base . ' gave ' . rcs_render( $rewrite ) );
+	}
+	add_filter( 'remote_content_shortcode_resource_origins', $trust = static fn() => array( 'https://example.com' ) );
+	try {
+		$GLOBALS['rcs_response'] = '<head><base href="/media/"></head><body><img src="a.png" alt="a"></body>';
+		rcs_assert( str_contains( rcs_render(), 'src="https://example.com/media/a.png"' ), 'an image ignored the base element' );
+	} finally { remove_filter( 'remote_content_shortcode_resource_origins', $trust ); }
 } );
 rcs_case( 'Interactivity directives and reassembled block comments are stripped', function () {
 	$GLOBALS['rcs_response'] = '<div data-wp-interactive="core/image" data-wp-context=\'{"x":1}\' data-wp-style--position="fixed" data-wp-class--overlay="state.on" data-keep="ok"><img data-wp-bind--src="state.img" alt="a"><p>Safe</p></div>'
@@ -539,9 +634,19 @@ rcs_case( 'author-saved blocks decode escaped selectors and lookbehind patterns'
 rcs_case( 'addresses that cannot work are removed, not broken', function () {
 	add_filter( 'remote_content_shortcode_resource_origins', $trust = static fn() => array( 'https://example.com' ) );
 	try {
-		$GLOBALS['rcs_response'] = '<a href="javascript:void(0)">Menu</a><a href="java&#9;script:x">Tab</a><a href="data:text/html,x">Data</a><img src="data:image/gif;base64,R0lG" alt="a"><img src="/b c.png" alt="b">';
-		rcs_assert( '<a>Menu</a><a>Tab</a><a>Data</a><img alt="a"><img src="https://example.com/b%20c.png" alt="b">' === rcs_render(), 'an unusable address was rewritten: ' . rcs_render() );
+		$GLOBALS['rcs_response'] = '<a href="javascript:void(0)">Menu</a><a href="java&#9;script:x">Tab</a><a href="data:text/html,x">Data</a><img src="data:image/gif;base64,R0lG" alt="a"><img alt="b" src="/b c.png">';
+		rcs_assert( '<a>Menu</a><a>Tab</a><a>Data</a><img alt="a"><img alt="b" src="https://example.com/b%20c.png">' === rcs_render(), 'an unusable address was rewritten: ' . rcs_render() );
 	} finally { remove_filter( 'remote_content_shortcode_resource_origins', $trust ); }
+	// KSES in WordPress 7.2 keeps the escaping of a value, so a scheme can stay encoded.
+	foreach ( array( '"javascript:x(\'1\')"', "'javascript:x'", 'javascript:x', '" JaVaScRiPt :x"', '"java&#115;cript:x"', '"javascript&colon;x"', '"&#x6a;avascript:x"', '"&#100;ata:text/html,x"', '"blob:x"' ) as $address ) {
+		Remote_Content_Shortcode_Budget::reset();
+		$GLOBALS['rcs_response'] = '<a title="t" href=' . $address . '>Link</a>';
+		rcs_assert( '<a title="t">Link</a>' === rcs_render(), 'an unsafe link survived: ' . rcs_render() );
+		$GLOBALS['rcs_response'] = '<q cite=' . $address . '>Quote</q>';
+		rcs_assert( ! preg_match( '/javascript|data:|blob:/i', html_entity_decode( rcs_render(), ENT_QUOTES | ENT_HTML5 ) ), 'an unsafe citation survived: ' . rcs_render() );
+	}
+	$GLOBALS['rcs_response'] = '<code>&lt;a href="javascript:x"&gt;</code>';
+	rcs_assert( str_contains( html_entity_decode( rcs_render() ), '<a href="javascript:x">' ), 'visible sample code was changed' );
 } );
 rcs_case( 'several matches and text blocks stay apart', function () {
 	$GLOBALS['rcs_response'] = '<ul><li>One</li><li>Two<br>Three</li></ul>';

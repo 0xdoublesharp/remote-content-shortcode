@@ -598,7 +598,7 @@ class Remote_Content_Shortcode_Admin {
 		}
 		echo '</dl>';
 		$summary = array(
-			'Plugin: 2.0.0',
+			'Plugin: ' . get_file_data( dirname( __DIR__ ) . '/remote-content-shortcode.php', array( 'Version' ) )[0],
 			'WordPress: ' . get_bloginfo( 'version' ),
 			'PHP: ' . PHP_VERSION,
 			'DOM: ' . ( extension_loaded( 'dom' ) ? 'yes' : 'no' ),

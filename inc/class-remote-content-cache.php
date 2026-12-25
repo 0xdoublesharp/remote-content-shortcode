@@ -34,11 +34,8 @@ class Remote_Content_Shortcode_Cache {
 	/** Four fixed slots bound both active work and abandoned admission metadata. */
 	public static function acquire_fetch( $key, &$in_flight = false ) {
 		$in_flight = false;
-		// Another import holds this lock for a few milliseconds. Wait for it instead of showing nothing.
-		for ( $attempt = 0; false === ( $token = self::lock() ); ++$attempt ) {
-			if ( 10 === $attempt ) { return false; }
-			usleep( random_int( 5000, 15000 ) );
-		}
+		$token = self::lock();
+		if ( false === $token ) { return false; }
 		try {
 			global $wpdb;
 			$slots = array(); $hash = hash( 'sha256', $key ); $now = time();
@@ -160,7 +157,12 @@ class Remote_Content_Shortcode_Cache {
 		self::forget( self::LOCK );
 		return 1 === $inserted;
 	}
+	/** Another import holds this lock for a few milliseconds. Wait for it instead of showing nothing or losing a response. */
 	private static function lock() {
+		for ( $attempt = 0; false === ( $token = self::try_lock() ) && $attempt < 10; ++$attempt ) { usleep( random_int( 5000, 15000 ) ); }
+		return $token;
+	}
+	private static function try_lock() {
 		global $wpdb;
 		$token = ( time() + 60 ) . ':' . wp_generate_uuid4();
 		if ( self::insert_lock( $token ) ) { return $token; }

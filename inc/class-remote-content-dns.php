@@ -95,7 +95,12 @@ class Remote_Content_Shortcode_DNS {
 				if ( ! $sent ) { return false; }
 				$wire = substr( $wire, $sent );
 			}
-			if ( ! self::wait( $socket, $deadline ) ) { return false; }
+			// Networks lose UDP packets. Ask again after 1, 2, 4, 8 and 16 seconds, which covers the longest request.
+			for ( $pause = $tcp ? 32 : 1; ! self::wait( $socket, min( $deadline, microtime( true ) + $pause ) ); $pause *= 2 ) {
+				if ( $pause > 16 || microtime( true ) >= $deadline ) { return false; }
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Repeat the DNS query over the open network socket.
+				@fwrite( $socket, $packet );
+			}
 			if ( ! $tcp ) {
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fread -- Read one bounded UDP response from the DNS socket.
 				$raw = @fread( $socket, 16385 );

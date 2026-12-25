@@ -94,26 +94,23 @@ class Remote_Content_Shortcode_Connections {
 		if ( 'api_key' === $auth && ( ! is_string( $header ) || strlen( $header ) > 64 || ! preg_match( '/^(?:X-[A-Za-z0-9-]+|Api-Key)$/iD', $header ) || preg_match( '/^X-(?:Forwarded(?:-|$)|Original(?:-|$)|Rewrite(?:-|$)|HTTP-Method(?:-|$)|Method-Override$|(?:Real|Client|Originating|Cluster-Client|True-Client|Connecting|CF-Connecting)-IP$|Remote-(?:Addr|IP)$|Via$|Host$|Cookie$|Proxy(?:-|$))/i', $header ) ) ) { return new WP_Error( 'invalid_header' ); }
 		return array( 'auth' => $auth, 'origin' => 'https://' . $host . ( 443 !== $port ? ':' . $port : '' ), 'path' => $path, 'methods' => array_values( array_unique( $methods ) ), 'header' => 'api_key' === $auth ? $header : 'X-API-Key' );
 	}
-	public static function definitions( $sources ) {
-		$sources = is_array( $sources ) ? $sources : array();
-		foreach ( self::stored() as $alias => $row ) {
-			$alias = (string) $alias;
-			if ( ! self::alias_valid( $alias ) || ! is_array( $row ) || isset( $sources[ $alias ] ) ) { continue; }
-			$scope = self::scope( $row );
-			if ( ! is_wp_error( $scope ) ) { $sources[ $alias ] = array( 'type' => 'connection', 'key' => $alias ) + $scope; }
+	public static function definitions( $sources ) { return self::define( self::stored(), is_array( $sources ) ? $sources : array() ); }
+	/** The public definition of each stored connection. Aliases defined in code keep theirs. */
+	private static function define( $rows, $sources = array() ) {
+		foreach ( $rows as $alias => $row ) {
+			if ( ! isset( $sources[ $alias ] ) ) { $sources[ $alias ] = array( 'type' => 'connection', 'key' => (string) $alias ) + self::scope( $row ); }
 		}
 		return $sources;
 	}
-	private static function code_alias( $alias ) {
-		$sources = apply_filters( 'remote_content_shortcode_credentials', array() );
-		$own = self::definitions( array() );
-		return is_array( $sources ) && isset( $sources[ $alias ] ) && ( ! isset( $own[ $alias ] ) || $sources[ $alias ] !== $own[ $alias ] );
+	/** Pass $rows read after the sources, so a connection that changes in between counts as code and stays closed. */
+	private static function code_alias( $alias, $sources, $rows ) {
+		return is_array( $sources ) && isset( $sources[ $alias ] ) && $sources[ $alias ] !== ( self::define( array_intersect_key( $rows, array( $alias => 0 ) ) )[ $alias ] ?? null );
 	}
 	public static function all() {
 		if ( ! current_user_can( 'manage_options' ) ) { return array(); }
-		$sources = apply_filters( 'remote_content_shortcode_credentials', array() ); $safe = array(); $own = self::definitions( array() );
+		$sources = apply_filters( 'remote_content_shortcode_credentials', array() ); $safe = array();
 		if ( ! is_array( $sources ) ) { return $safe; }
-		$stored = self::stored();
+		$stored = self::stored(); $own = self::define( $stored );
 		foreach ( $sources as $alias => $source ) {
 			$alias = (string) $alias;
 			if ( ! self::alias_valid( $alias ) || ! is_array( $source ) ) { continue; }
@@ -136,7 +133,7 @@ class Remote_Content_Shortcode_Connections {
 		}
 		$alias = $input['alias'] ?? null;
 		if ( ! self::alias_valid( $alias ) ) { return new WP_Error( 'invalid_alias' ); }
-		if ( self::code_alias( $alias ) ) { return new WP_Error( 'read_only_alias' ); }
+		if ( self::code_alias( $alias, apply_filters( 'remote_content_shortcode_credentials', array() ), self::stored() ) ) { return new WP_Error( 'read_only_alias' ); }
 		$scope = self::scope( $input ); if ( is_wp_error( $scope ) ) { return $scope; }
 		$token = self::lock(); if ( false === $token ) { return new WP_Error( 'connection_busy' ); }
 		try {
@@ -158,7 +155,7 @@ class Remote_Content_Shortcode_Connections {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- authorized() verifies the connection nonce and administrator capability.
 		$authorized = self::authorized( $input ?? wp_unslash( $_REQUEST ) ); if ( is_wp_error( $authorized ) ) { return $authorized; }
 		if ( ! self::alias_valid( $alias ) ) { return new WP_Error( 'invalid_alias' ); }
-		if ( self::code_alias( $alias ) ) { return new WP_Error( 'read_only_alias' ); }
+		if ( self::code_alias( $alias, apply_filters( 'remote_content_shortcode_credentials', array() ), self::stored() ) ) { return new WP_Error( 'read_only_alias' ); }
 		$token = self::lock(); if ( false === $token ) { return new WP_Error( 'connection_busy' ); }
 		try {
 			$rows = self::stored(); unset( $rows[ $alias ] );
@@ -166,9 +163,10 @@ class Remote_Content_Shortcode_Connections {
 		} finally { self::unlock( $token ); }
 	}
 	public static function secret( $alias, $expected = null ) {
-		if ( ! self::alias_valid( $alias ) || self::code_alias( $alias ) ) { return new WP_Error( 'secret_unavailable' ); }
-		$row = self::stored()[ $alias ] ?? null;
-		if ( ! is_array( $row ) ) { return new WP_Error( 'secret_unavailable' ); }
+		if ( ! self::alias_valid( $alias ) ) { return new WP_Error( 'secret_unavailable' ); }
+		$sources = apply_filters( 'remote_content_shortcode_credentials', array() ); $rows = self::stored();
+		$row = $rows[ $alias ] ?? null;
+		if ( ! is_array( $row ) || self::code_alias( $alias, $sources, $rows ) ) { return new WP_Error( 'secret_unavailable' ); }
 		// Bind the value to this same validated row, even if another request edits the option.
 		$definition = array( 'type' => 'connection', 'key' => $alias ) + self::scope( $row );
 		if ( null !== $expected && ( ! is_array( $expected ) || $definition !== $expected ) ) { return new WP_Error( 'secret_unavailable' ); }

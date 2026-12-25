@@ -288,12 +288,13 @@ $tests['empty cache mutations are idempotent and leave no mutation lock'] = stat
 	$value = array( 'body' => 'first payload', 'url' => 'https://example.com/' );
 	rcs_ac_assert( Remote_Content_Shortcode_Cache::set( 'first-entry', $value, 60 ) && $value === Remote_Content_Shortcode_Cache::get( 'first-entry' ), 'Empty-cache mutation prevented the first write.' );
 };
-$tests['lock disappearing after a contended insert fails closed and permits a later retry'] = static function () {
+$tests['a write waits for the lock of another writer and then takes it itself'] = static function () {
 	global $wpdb;
 	$owner = ( time() + 60 ) . ':vanishing-boundary-owner';
 	rcs_ac_assert( add_option( Remote_Content_Shortcode_Cache::LOCK, $owner, '', false ), 'Could not prepare disappearing lock fixture.' );
-	$removed = false;
-	$disappear = static function ( $sql ) use ( &$removed, $wpdb ) {
+	$removed = false; $inserts = 0;
+	$disappear = static function ( $sql ) use ( &$removed, &$inserts, $wpdb ) {
+		if ( str_starts_with( $sql, 'INSERT IGNORE' ) && str_contains( $sql, "VALUES ('" . Remote_Content_Shortcode_Cache::LOCK ) ) { ++$inserts; }
 		if ( ! $removed && str_starts_with( $sql, 'SELECT option_value FROM' ) && str_contains( $sql, "'" . Remote_Content_Shortcode_Cache::LOCK . "'" ) ) {
 			$removed = true;
 			$wpdb->delete( $wpdb->options, array( 'option_name' => Remote_Content_Shortcode_Cache::LOCK ) );
@@ -304,10 +305,10 @@ $tests['lock disappearing after a contended insert fails closed and permits a la
 	$value = array( 'body' => 'retry payload', 'url' => 'https://example.com/' );
 	add_filter( 'query', $disappear );
 	try {
-		rcs_ac_assert( false === Remote_Content_Shortcode_Cache::set( 'vanished-lock', $value, 60 ), 'A vanished owner granted a lock without acquisition.' );
-		rcs_ac_assert( $removed && false === Remote_Content_Shortcode_Cache::get( 'vanished-lock' ) && false === get_option( Remote_Content_Shortcode_Cache::LOCK, false ), 'Vanished-lock mutation published a payload or left ownership behind.' );
+		rcs_ac_assert( Remote_Content_Shortcode_Cache::set( 'vanished-lock', $value, 60 ), 'A response was dropped because another writer held the lock for a moment.' );
+		rcs_ac_assert( $removed && 2 === $inserts, 'A vanished owner granted a lock without acquisition.' );
+		rcs_ac_assert( $value === Remote_Content_Shortcode_Cache::get( 'vanished-lock' ) && false === get_option( Remote_Content_Shortcode_Cache::LOCK, false ), 'The write was lost or left ownership behind.' );
 	} finally { remove_filter( 'query', $disappear ); delete_option( Remote_Content_Shortcode_Cache::LOCK ); }
-	rcs_ac_assert( Remote_Content_Shortcode_Cache::set( 'vanished-lock', $value, 60 ) && $value === Remote_Content_Shortcode_Cache::get( 'vanished-lock' ), 'A later caller could not acquire the released lock.' );
 };
 $tests['failed metadata reservations never publish an unaccounted payload'] = static function () {
 	$value = array( 'body' => 'existing', 'url' => 'https://example.com/' );
