@@ -12,7 +12,13 @@ if ( ! is_file( $source . '/CssSelectorConverter.php' ) || ! is_file( $source . 
 }
 
 $target = dirname( __DIR__ ) . '/inc/vendor/css-selector';
-$files  = new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $source, FilesystemIterator::SKIP_DOTS ) );
+// Start empty, so files that upstream removed do not stay in the release.
+if ( is_dir( $target ) ) {
+	foreach ( new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $target, FilesystemIterator::SKIP_DOTS ), RecursiveIteratorIterator::CHILD_FIRST ) as $file ) {
+		$file->isDir() ? rmdir( $file->getPathname() ) : unlink( $file->getPathname() );
+	}
+}
+$files = new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $source, FilesystemIterator::SKIP_DOTS ) );
 foreach ( $files as $file ) {
 	$relative = substr( $file->getPathname(), strlen( $source ) + 1 );
 	if ( 'php' !== $file->getExtension() && 'LICENSE' !== $relative ) {

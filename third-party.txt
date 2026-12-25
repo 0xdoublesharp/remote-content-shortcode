@@ -1,9 +1,9 @@
 Bundled dependency
 
-Symfony CssSelector v7.4.18 is included under `inc/vendor/css-selector/`.
+Symfony CssSelector v7.4.26 is included under `inc/vendor/css-selector/`.
 
 - Upstream: https://github.com/symfony/css-selector
-- Locked revision: `fecf40067fc8d8880ea87b8ac227600b9aadd1d0`
+- Locked revision: `f96c0c3d1624d7217a837b8b1abf5d830f387c15`
 - License: MIT, included at `inc/vendor/css-selector/LICENSE`
 - Runtime requirement: PHP 8.2 or later
 
