@@ -26,6 +26,8 @@ foreach ( $rcs_coverage_roots as $root ) {
 xdebug_set_filter( XDEBUG_FILTER_CODE_COVERAGE, XDEBUG_PATH_INCLUDE, $rcs_coverage_paths );
 xdebug_start_code_coverage( XDEBUG_CC_UNUSED | XDEBUG_CC_DEAD_CODE | XDEBUG_CC_BRANCH_CHECK );
 register_shutdown_function( static function () use ( $rcs_coverage_files, $rcs_coverage_roots ) {
+	// A test may cap memory for the plugin. Collecting the report must not count against that cap.
+	if ( false === ini_set( 'memory_limit', '-1' ) ) { throw new RuntimeException( 'Cannot lift the test memory limit.' ); }
 	$coverage = array_filter( xdebug_get_code_coverage(), static function ( $path ) use ( $rcs_coverage_files, $rcs_coverage_roots ) {
 		foreach ( $rcs_coverage_roots as $root ) {
 			if ( str_starts_with( $path, $root ) && in_array( substr( $path, strlen( $root ) ), $rcs_coverage_files, true ) ) { return true; }
